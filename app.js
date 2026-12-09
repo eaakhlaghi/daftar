@@ -371,7 +371,7 @@
     if(sb && !isOwner()) sb.textContent =
       "کارهایی که به شما سپرده شده. درصد پیشرفت و وضعیت را همین‌جا به‌روز کنید؛ همان لحظه دیده می‌شود.";
   }
-  var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], acl = {};
+  var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], org = [];
   var OPTIONS = {};
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
@@ -1143,7 +1143,9 @@
   }
   /* بدون در نظر گرفتن حوزه/زیردسته — برای شمارش روی تب‌ها */
   function passesBase(t){
-    if(filter.tab === "mine" && t.person !== ME.name) return false;
+    if(filter.tab === "mine"
+       && t.person !== ME.name
+       && !(t.person === "خودم" && t.creator === ME.name)) return false;
     if(filter.tab === "deleg" && !(t.assigner === ME.name && t.person !== ME.name)) return false;
     if(filter.tab === "collab" && (t.collaborators || []).indexOf(ME.name) < 0) return false;
     if(filter.status === "open" && t.status === "done") return false;
@@ -1691,6 +1693,15 @@
                                .filter(function(s){ return s; });
     });
 
+    /* کار شخصیِ خصوصی — معنا دارد وقتی «شخص = خودم» */
+    var privWrap = document.createElement("label");
+    privWrap.className = "inlinechk";
+    var priv = document.createElement("input");
+    priv.type = "checkbox"; priv.checked = !!draft.isPrivate;
+    priv.addEventListener("change", function(){ draft.isPrivate = priv.checked ? 1 : 0; });
+    privWrap.appendChild(priv);
+    privWrap.appendChild(document.createTextNode(" خصوصی (فقط خودم — وقتی «شخص = خودم»)"));
+
     var prog = document.createElement("select");
     fillSelect(prog, PROGS.slice(), null, PROGS.indexOf(draft.progress) >= 0 ? draft.progress : "شروع‌نشده");
     prog.addEventListener("change", function(){ draft.progress = prog.value; });
@@ -1967,6 +1978,7 @@
     var r3d = document.createElement("div"); r3d.className="row";
     r3d.appendChild(field("ارجاع‌دهنده", assigner));
     r3d.appendChild(field("همکاران", collab));
+    r3d.appendChild(field("حریم", privWrap));
     form.appendChild(r3d);
     var r3b = document.createElement("div"); r3b.className="row";
     r3b.appendChild(field("حجم کار", szSel));
@@ -2827,56 +2839,19 @@
   var ROLES = [["manager","مدیر حوزه"],["member","عضو"],["viewer","ناظر"]];
   function isRole(r){ for(var i=0;i<ROLES.length;i++){ if(ROLES[i][0]===r) return true; } return false; }
 
-  function aclOf(name){
-    var a = (acl && acl[name]) || {};
-    function g(v){ return v==="all" ? "all" : (Array.isArray(v) ? v.slice() : []); }
-    return {
-      role: isRole(a.role) ? a.role : "member",
-      email: a.email || "",
-      seeAreas: g(a.seeAreas),
-      seePeople: g(a.seePeople),
-      assignTo: g(a.assignTo)
-    };
+  var ORG_ROLES = [["manager","مدیر"],["member","عضو"]];
+  function orgEntry(area, person){
+    for(var i=0;i<org.length;i++){
+      if(org[i].area === area && org[i].person === person) return org[i];
+    }
+    return null;
   }
-  function presetFor(role){
-    if(role === "manager") return {seeAreas:[], seePeople:[], assignTo:"all"};
-    if(role === "viewer")  return {seeAreas:"all", seePeople:[], assignTo:[]};
-    return {seeAreas:[], seePeople:[], assignTo:[]};
-  }
-  function saveAcl(name, entry){
+  function orgWrite(op, data){
     if(!guard()) return;
-    var next = {};
-    Object.keys(acl || {}).forEach(function(k){ next[k] = acl[k]; });
-    next[name] = entry;
-    acl = next;
-    renderAcl();
-    db.doc("config/access").set({roles: next}).then(function(){ note(""); }, onWriteError);
-  }
-  function dropAcl(name){
-    if(!db || !acl || !acl[name]) return;
-    var next = {};
-    Object.keys(acl).forEach(function(k){ if(k !== name) next[k] = acl[k]; });
-    acl = next;
-    db.doc("config/access").set({roles: next}).then(function(){}, function(){});
-  }
-
-  function aclSummary(e){
-    var sees = ["کارهای خودش"];
-    if(e.seeAreas === "all") sees.push("همهٔ حوزه‌ها");
-    else if(e.seeAreas.length) sees.push("حوزهٔ " + e.seeAreas.join(" و "));
-    if(e.seePeople === "all") sees.push("کارهای همهٔ افراد");
-    else if(e.seePeople.length) sees.push("کارهای " + e.seePeople.join(" و "));
-
-    var give;
-    if(e.assignTo === "all") give = "به هر کسی می‌تواند کار بدهد";
-    else if(e.assignTo.length) give = "فقط به " + e.assignTo.join(" و ") + " می‌تواند کار بدهد";
-    else give = "به کسی کار نمی‌دهد";
-
-    var edit = e.role === "viewer" ? "هیچ چیزی را تغییر نمی‌دهد"
-             : e.role === "manager" ? "پیشرفت هر کاری که می‌بیند را تغییر می‌دهد"
-             : "پیشرفت کارهای خودش را تغییر می‌دهد";
-
-    return "می‌بیند: " + sees.join(" + ") + " — " + edit + " — " + give + ".";
+    return db.batch([{op:op, path:"org/", data:data || {}}]).then(function(){
+      note("");
+      if($("accesspanel") && !$("accesspanel").hidden) renderAcl();
+    }, onWriteError);
   }
 
   function pkChip(label, on, onToggle){
@@ -2924,87 +2899,106 @@
     var box = $("acl");
     if(!box) return;
     box.innerHTML = "";
-    var everyone = allPeople().filter(hasLogin);
-    var areaNames = (cats.areas || []).map(function(a){ return a.name; });
-
-    if(!everyone.length){
-      var s = document.createElement("p");
-      s.className = "sub";
-      s.textContent = "هنوز کسی حساب ندارد. در فهرست اشخاص بالا، تیک «کاربر» را برای هر کس "
-        + "که می‌خواهید بزنید؛ پنجرهٔ تنظیم دسترسی‌اش همان لحظه همین‌جا ساخته می‌شود.";
-      box.appendChild(s);
+    if(!isOwner()){
+      var g0 = document.createElement("p");
+      g0.className = "sub";
+      g0.textContent = "ویرایش سلسله‌مراتب فقط به دست مالک انجام می‌شود.";
+      box.appendChild(g0);
       return;
     }
+    var everyone = allPeople().filter(hasLogin);
+    var areaNames = (cats.areas || []).map(function(a){ return a.name; });
+    if(!areaNames.length){
+      var s0 = document.createElement("p"); s0.className = "sub";
+      s0.textContent = "هنوز حوزه‌ای ندارید. ابتدا در «ویرایش دسته‌ها» حوزه بسازید.";
+      box.appendChild(s0); return;
+    }
 
-    everyone.forEach(function(name){
-      var e = aclOf(name);
+    var intro = document.createElement("p");
+    intro.className = "sub";
+    intro.textContent = "برای هر حوزه، مدیرِ مستقیمِ هر شخص را انتخاب کنید. هر کس کارهای خودش و "
+      + "زیردستانِ درختی‌اش در همان حوزه را می‌بیند؛ عضوِ بی‌زیردست فقط کارهای خودش را. "
+      + "«— (بی‌مدیر)» یعنی بالاترین فرد در آن حوزه.";
+    box.appendChild(intro);
+
+    areaNames.forEach(function(area){
       var block = document.createElement("div");
       block.className = "aclblock";
-      tint(block, name);
+      tint(block, area);
 
       var head = document.createElement("div");
       head.className = "row";
       var nm = document.createElement("strong");
-      nm.textContent = name;
-      nm.style.flex = "0 0 auto";
+      nm.textContent = area; nm.style.flex = "0 0 auto";
       head.appendChild(nm);
-
-      var roleSel = document.createElement("select");
-      roleSel.className = "w150";
-      roleSel.setAttribute("aria-label", "نقش " + name);
-      ROLES.forEach(function(r){
-        var o = document.createElement("option");
-        o.value = r[0]; o.textContent = r[1];
-        roleSel.appendChild(o);
-      });
-      roleSel.value = e.role;
-      roleSel.addEventListener("change", function(){
-        var p = presetFor(roleSel.value);
-        saveAcl(name, {role: roleSel.value, email: e.email,
-                       seeAreas: p.seeAreas, seePeople: p.seePeople, assignTo: p.assignTo});
-      });
-      head.appendChild(roleSel);
-
-      var mail = document.createElement("input");
-      mail.type = "email"; mail.className = "w190"; mail.value = e.email;
-      mail.placeholder = "ایمیل (اختیاری)";
-      mail.title = "فقط برای دعوت به اپ و فرستادن کار به تقویم خودش لازم است";
-      mail.setAttribute("aria-label", "ایمیل " + name);
-      mail.addEventListener("change", function(){
-        var v = mail.value.trim();
-        saveAcl(name, {role: e.role, email: v,
-                       seeAreas: e.seeAreas, seePeople: e.seePeople, assignTo: e.assignTo});
-      });
-      head.appendChild(mail);
-
-      var n = tasks.filter(function(t){ return t.person === name && t.status === "open"; }).length;
-      var cnt = document.createElement("span");
-      cnt.className = "cat-count";
-      cnt.textContent = n ? toFa(n) + " کار باز" : "بدون کار باز";
-      head.appendChild(cnt);
-      var lnk = document.createElement("span");
-      lnk.className = "cat-count";
-      lnk.textContent = "کاربر";
-      head.appendChild(lnk);
       block.appendChild(head);
 
+      // افرادِ مرتبط با این حوزه: همهٔ کاربران + هر کس که ردیف org در این حوزه دارد
+      var names = everyone.slice();
+      org.forEach(function(r){ if(r.area === area && names.indexOf(r.person) < 0) names.push(r.person); });
+      if(!names.length){
+        var e0 = document.createElement("span");
+        e0.className = "sub"; e0.textContent = "هنوز کسی حساب ندارد.";
+        block.appendChild(e0);
+      }
 
-      var sum = document.createElement("div");
-      sum.className = "acl-sum";
-      sum.textContent = aclSummary(e);
-      block.appendChild(sum);
+      names.forEach(function(person){
+        var e = orgEntry(area, person) || {manager:"", role:"member"};
+        var r = document.createElement("div"); r.className = "pickrow";
+        var lb = document.createElement("span");
+        lb.className = "pklabel"; lb.textContent = person;
+        r.appendChild(lb);
 
-      block.appendChild(pkGroup("حوزه‌هایی که می‌بیند", areaNames, e.seeAreas, function(v){
-        saveAcl(name, {role:e.role, email:e.email, seeAreas:v, seePeople:e.seePeople, assignTo:e.assignTo});
-      }));
-      var others = everyone.filter(function(p){ return p !== name; });
-      block.appendChild(pkGroup("کارهای چه کسانی را می‌بیند", others, e.seePeople, function(v){
-        saveAcl(name, {role:e.role, email:e.email, seeAreas:e.seeAreas, seePeople:v, assignTo:e.assignTo});
-      }));
-      block.appendChild(pkGroup("به چه کسانی کار می‌دهد", others, e.assignTo, function(v){
-        saveAcl(name, {role:e.role, email:e.email, seeAreas:e.seeAreas, seePeople:e.seePeople, assignTo:v});
-      }));
+        var mg = document.createElement("span"); mg.className = "sub"; mg.textContent = "مدیر:";
+        r.appendChild(mg);
+        var sel = document.createElement("select");
+        sel.className = "w150";
+        sel.setAttribute("aria-label", "مدیرِ " + person + " در " + area);
+        var none = document.createElement("option");
+        none.value = ""; none.textContent = "— (بی‌مدیر)";
+        sel.appendChild(none);
+        everyone.forEach(function(p){
+          if(p === person) return;
+          var o = document.createElement("option");
+          o.value = p; o.textContent = p;
+          sel.appendChild(o);
+        });
+        sel.value = e.manager || "";
 
+        var rl = document.createElement("span"); rl.className = "sub"; rl.textContent = "نقش:";
+        var roleSel = document.createElement("select");
+        roleSel.className = "w150";
+        roleSel.setAttribute("aria-label", "نقشِ " + person + " در " + area);
+        ORG_ROLES.forEach(function(rr){
+          var o = document.createElement("option");
+          o.value = rr[0]; o.textContent = rr[1];
+          roleSel.appendChild(o);
+        });
+        roleSel.value = (e.role === "manager") ? "manager" : "member";
+
+        sel.addEventListener("change", function(){
+          orgWrite("set", {area:area, person:person, manager:sel.value, role:roleSel.value});
+        });
+        roleSel.addEventListener("change", function(){
+          orgWrite("set", {area:area, person:person, manager:(sel.value || ""), role:roleSel.value});
+        });
+        r.appendChild(sel);
+        r.appendChild(rl);
+        r.appendChild(roleSel);
+
+        if(orgEntry(area, person)){
+          var del = document.createElement("button");
+          del.type = "button"; del.className = "chip";
+          del.textContent = "حذف از حوزه";
+          del.title = "حذفِ این شخص از سلسله‌مراتبِ این حوزه";
+          del.addEventListener("click", function(){
+            if(confirm("«" + person + "» از سلسله‌مراتبِ حوزهٔ «" + area + "» حذف شود؟"))
+              orgWrite("remove", {area:area, person:person});
+          });
+          r.appendChild(del);
+        }
+        block.appendChild(r);
+      });
       box.appendChild(block);
     });
   }
@@ -3577,6 +3571,7 @@
       priority: PRIOS.indexOf(t.priority)>=0 ? t.priority : "متوسط",
       person:t.person||"", project:t.project||"",
       assigner:t.assigner||"", collaborators:(t.collaborators||[]).slice(),
+      isPrivate: t.isPrivate ? 1 : 0,
       reminders: remindersOf(t),
       repeatEvery: repEvery(t), repeatUnit: repUnit(t), repeatDays: repDays(t),
       repeatEnd: t.repeatEnd || "never", repeatCount: t.repeatCount || 0,
@@ -3615,7 +3610,8 @@
         : null,
       repeatUntil: draft.repeatUntil || "",
       collaborators: (draft.collaborators || []),
-      assigner: (draft.assigner || "").trim()
+      assigner: (draft.assigner || "").trim(),
+      isPrivate: draft.isPrivate ? 1 : 0
     };
     var rp = remindPatch(draft.reminders);
     patch.reminders = rp.reminders;
@@ -4643,6 +4639,7 @@
       ver = st.version || 0;
       if(st.me){ ME = st.me; applyRole(); }
       if(st.options){ OPTIONS = st.options; }
+      org = st.org || [];
       syncOptions();
       cur = {tasks: st.tasks || [], config: st.config || {}};
       fireAll();
@@ -4713,12 +4710,8 @@
     renderPickers(); renderPeople(); renderAcl();
   });
 
-  db.doc("config/access").onSnapshot(function(snap){
-    if(snap.exists){
-      var d = snap.data();
-      if(d && d.roles && typeof d.roles === "object") acl = d.roles;
-    }
-    renderAcl();
+  db.doc("config/access").onSnapshot(function(){
+    renderAcl();   // سلسله‌مراتب از st.org خوانده می‌شود؛ این فقط ماشهٔ باز-رسم است
   });
 
   db.collection("tasks").onSnapshot(function(snap){
@@ -4730,6 +4723,7 @@
         title:o.title||"", area:o.area||"", sub:o.sub||"", due:o.due||"",
         priority: PRIOS.indexOf(o.priority)>=0 ? o.priority : "متوسط",
         person:o.person||"", assigner:o.assigner||"",
+        creator:o.creator||"", isPrivate: o.isPrivate ? 1 : 0,
         collaborators: Array.isArray(o.collaborators) ? o.collaborators.slice() : [],
         progress: stg,
         num: (function(v){ var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; })(o.num),

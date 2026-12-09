@@ -56,6 +56,7 @@ TASK_COLS = [
     ("remindAt",    "remind_at",    "text"),
     ("createdAt",   "created_raw",  "text"),
     ("doneAt",      "done_at",      "text"),
+    ("isPrivate",   "is_private",   "int"),
 ]
 
 # ستون‌هایی که این لایه ممکن است لازم باشد روی دیتابیسِ موجود هم تضمین کند
@@ -162,6 +163,8 @@ class Store:
             "sub":         r["sub"] or "",
             "person":      r["assignee"] or "",
             "assigner":    r["assigner"] or "",
+            "creator":     r["creator"] or "",
+            "isPrivate":   1 if r["is_private"] else 0,
             "collaborators": collaborators or [],
             "priority":    r["priority"] or "",
             "size":        r["size"] or "",
@@ -242,7 +245,8 @@ class Store:
         """دیکشنری id→task (shapeِ app.js) برای همهٔ کارهای فعال."""
         with self.lock:
             rows = self.con.execute(
-                "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.assigner,t.priority,t.size,"
+                "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.assigner,t.creator,"
+                "t.is_private,t.priority,t.size,"
                 "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,"
                 "t.repeat,t.repeat_every,t.repeat_unit,t.repeat_days,t.repeat_end,"
                 "t.repeat_count,t.repeat_left,t.repeat_until,t.remind_lead,"
@@ -556,6 +560,82 @@ class Store:
             return int(v)
         except Exception:
             return None
+
+    # ---------------------------------------------------------------- سلسله‌مراتب (org_member)
+    def list_org(self):
+        """فهرست عضویت‌های سازمانی: [{area,person,manager,role}, ...]."""
+        with self.lock:
+            return [dict(r) for r in self.con.execute(
+                "SELECT area,person,manager,role FROM org_member "
+                "ORDER BY area, person").fetchall()]
+
+    def direct_manager(self, area, person):
+        with self.lock:
+            r = self.con.execute(
+                "SELECT manager FROM org_member WHERE area=? AND person=?",
+                (area, person)).fetchone()
+            return (r["manager"] if r else None) or None
+
+    def is_ancestor(self, area, ancestor, person):
+        """آیا ancestor بالادستِ (مدیرِ درختیِ) person در این حوزه است؟ (اکیداً بالاتر)"""
+        if not area or not ancestor or not person or ancestor == person:
+            return False
+        with self.lock:
+            cur, seen = person, set()
+            while cur and cur not in seen:
+                seen.add(cur)
+                r = self.con.execute(
+                    "SELECT manager FROM org_member WHERE area=? AND person=?",
+                    (area, cur)).fetchone()
+                mgr = (r["manager"] if r else None) or None
+                if mgr == ancestor:
+                    return True
+                cur = mgr
+            return False
+
+    def manages_anywhere(self, manager, person):
+        """آیا manager در هر حوزه‌ای بالادستِ person است؟"""
+        with self.lock:
+            areas = [r["area"] for r in self.con.execute(
+                "SELECT DISTINCT area FROM org_member").fetchall()]
+        return any(self.is_ancestor(a, manager, person) for a in areas)
+
+    def is_manager(self, person):
+        """آیا این شخص در هیچ حوزه‌ای زیردستی دارد؟ (نقش سراسریِ مشتق برای رابط)"""
+        with self.lock:
+            r = self.con.execute(
+                "SELECT 1 FROM org_member WHERE manager=? LIMIT 1",
+                (person,)).fetchone()
+            return r is not None
+
+    def org_write(self, op, data):
+        """ویرایش سلسله‌مراتب. op ∈ set|remove. خروجی: نسخهٔ تازه."""
+        data = data or {}
+        area = str(data.get("area") or "")
+        person = str(data.get("person") or "")
+        if not area or not person:
+            raise ValueError("area و person لازم است")
+        with self.lock:
+            if op == "set":
+                manager = data.get("manager")
+                manager = str(manager) if manager else None
+                if manager == person:
+                    raise ValueError("یک نفر نمی‌تواند مدیرِ خودش باشد")
+                # جلوگیری از حلقه: manager نباید زیردستِ person باشد
+                if manager and self.is_ancestor(area, person, manager):
+                    raise ValueError("این انتخاب حلقه می‌سازد")
+                role = data.get("role") or "member"
+                self.con.execute(
+                    "INSERT OR REPLACE INTO org_member(area,person,manager,role) "
+                    "VALUES(?,?,?,?)", (area, person, manager, role))
+            elif op == "remove":
+                self.con.execute(
+                    "DELETE FROM org_member WHERE area=? AND person=?", (area, person))
+            else:
+                raise ValueError("op سلسله‌مراتب نامعتبر: %s" % op)
+            v = self._bump()
+            self.con.commit()
+            return v
 
     # ---------------------------------------------------------------- کاربران
     def list_users(self):

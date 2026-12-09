@@ -140,66 +140,67 @@ def user_by_token(tok):
     return None
 
 
-def acl_of(name):
-    roles = (store.get_config().get("access") or {}).get("roles") or {}
-    a = roles.get(name) or {}
-
-    def g(v):
-        return "all" if v == "all" else (list(v) if isinstance(v, list) else [])
-    return {"role": a.get("role") if a.get("role") in ("manager", "member", "viewer") else "member",
-            "seeAreas": g(a.get("seeAreas")),
-            "seePeople": g(a.get("seePeople")),
-            "assignTo": g(a.get("assignTo"))}
+def role_of(name):
+    """نقش سراسریِ مشتق برای رابط: owner از app_user؛ وگرنه اگر در هر حوزه‌ای
+    زیردست داشته باشد manager، وگرنه member. (دسترسیِ واقعی per-area است.)"""
+    uu = store.get_user_by_name(name)
+    if uu and uu.get("role") == "owner":
+        return "owner"
+    return "manager" if store.is_manager(name) else "member"
 
 
 def can_see(u, t):
-    """آیا این کاربر این کار را می‌بیند؟"""
+    """دیدن بر پایهٔ سلسله‌مراتب (org_member): خودش + زیردستانِ درختیِ همان حوزه
+    + ارجاع‌دهنده/همکار + «خودم»های خودش (و مدیر مستقیمش جز وقتی خصوصی)."""
     if u.get("role") == "owner":
         return True
     name = u.get("name", "")
-    if t.get("person", "") == name:
+    if t.get("person", "") == name:          # ارجاع‌شونده (دارندهٔ فعلی)
         return True
-    a = acl_of(name)
-    if a["seeAreas"] == "all":
+    if t.get("assigner", "") == name:        # ارجاع‌دهنده
         return True
-    if t.get("area", "") and t.get("area") in a["seeAreas"]:
+    if name in (t.get("collaborators") or []):   # همکار
         return True
-    if a["seePeople"] == "all":
-        return bool(t.get("person"))
-    if t.get("person") and t.get("person") in a["seePeople"]:
-        return True
+    area = t.get("area", "") or ""
+    assignee = t.get("person", "") or ""
+    if assignee == "خودم":                   # کار شخصی
+        creator = t.get("creator", "") or ""
+        if creator == name:
+            return True
+        if not t.get("isPrivate") and area and store.direct_manager(area, creator) == name:
+            return True
+        return False
+    if area and assignee and store.is_ancestor(area, name, assignee):
+        return True                          # مدیرِ بالادستِ ارجاع‌شونده در همان حوزه
     return False
 
 
 def can_assign_to(u, person):
+    """به چه کسانی می‌توان کار داد: خودِ شخص، یا زیردستانِ درختیِ او در هر حوزه."""
     if u.get("role") == "owner":
         return True
-    a = acl_of(u.get("name", ""))
-    if a["role"] == "viewer":
-        return False
-    if not person or person == u.get("name"):
+    name = u.get("name", "")
+    if not person or person == name:
         return True
-    return a["assignTo"] == "all" or person in a["assignTo"]
+    return store.manages_anywhere(name, person)
 
 
-# فیلدهایی که یک «عضو» (دارندهٔ فعلی کار) اجازهٔ تغییرشان را دارد.
-# collaborators را دارندهٔ فعلی هم می‌تواند بچیند؛ assigner بیرون است (فقط مالک/مدیر).
+# فیلدهایی که «دارندهٔ فعلی» (assignee) اجازهٔ تغییرشان را دارد.
 MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators"}
+# فیلدهایی که «مدیرِ بالادست» مجاز است: عوض‌کردن ارجاع‌شونده + بستن + همکاران؛ نه فیلدهای کار.
+MANAGER_FIELDS = {"person", "progress", "status", "doneAt", "collaborators"}
 
 
 def may_write(u, op, path, data):
     """خروجی: (مجاز؟, دادهٔ پالوده‌شده, پیام خطا)"""
-    role = u.get("role")
-    if role == "owner":
+    if u.get("role") == "owner":
         return True, data, ""
 
     name = u.get("name", "")
-    a = acl_of(name)
-    if a["role"] == "viewer":
-        return False, None, "دسترسی شما فقط خواندنی است."
 
-    if path.startswith("config/") or path.startswith("options/"):
-        return False, None, "تنظیمات فقط به دست مالک تغییر می‌کند."
+    if (path.startswith("config/") or path.startswith("options/")
+            or path.startswith("org/")):
+        return False, None, "این بخش فقط به دست مالک تغییر می‌کند."
 
     if not path.startswith("tasks/"):
         return False, None, "مسیر ناشناخته."
@@ -219,14 +220,20 @@ def may_write(u, op, path, data):
     if not can_see(u, cur):
         return False, None, "این کار در دسترس شما نیست."
 
-    # مدیر حوزه: روی هر کاری که می‌بیند، و می‌تواند شخص را هم عوض کند
-    if a["role"] == "manager":
+    area = cur.get("area", "") or ""
+    assignee = cur.get("person", "") or ""
+
+    # مدیرِ بالادستِ ارجاع‌شونده: ارجاع‌شونده را عوض می‌کند و می‌بندد، نه فیلدهای کار
+    if area and assignee and assignee != "خودم" and store.is_ancestor(area, name, assignee):
         if "person" in (data or {}) and not can_assign_to(u, data["person"]):
             return False, None, "اجازهٔ دادن کار به این شخص را ندارید."
-        return True, data, ""
+        clean = {k: v for k, v in (data or {}).items() if k in MANAGER_FIELDS}
+        if not clean:
+            return False, None, "این فیلدها به دست شما تغییر نمی‌کنند."
+        return True, clean, ""
 
-    # عضو: فقط کار خودش، فقط فیلدهای پیشرفت
-    if cur.get("person", "") != name:
+    # دارندهٔ فعلی: فقط کار خودش، فقط فیلدهای مجاز
+    if assignee != name:
         return False, None, "فقط کارهای خودتان را می‌توانید تغییر دهید."
     clean = {k: v for k, v in (data or {}).items() if k in MEMBER_FIELDS}
     if not clean:
@@ -242,19 +249,19 @@ def state_for(u):
             d["id"] = tid
             tasks.append(d)
     cfg = store.get_config()
-    if u.get("role") != "owner":
-        cfg.pop("access", None)        # جدول دسترسی‌ها فقط مال مالک است
-    a = acl_of(u.get("name", ""))
-    me = {"name": u.get("name", ""), "role": u.get("role", "member"), "acl": a,
-          "people": [], "users": []}
+    name = u.get("name", "")
+    me = {"name": name, "role": u.get("role", "member"),
+          "acl": {"role": role_of(name)}, "people": [], "users": []}
+    out = {"version": store.version(), "me": me, "tasks": tasks, "config": cfg,
+           "options": store.list_options()}
     if u.get("role") == "owner":
         allu = store.list_users()
         me["people"] = [x.get("name", "") for x in allu]
         me["users"] = [{"name": x.get("name", ""), "role": x.get("role", "member"),
                         "token": x.get("token", ""), "haspass": has_pw(x)}
                        for x in allu]
-    return {"version": store.version(), "me": me, "tasks": tasks, "config": cfg,
-            "options": store.list_options()}
+        out["org"] = store.list_org()      # سلسله‌مراتب برای ویرایشگر (فقط مالک)
+    return out
 
 
 # ---------------------------------------------------------------- وب
@@ -595,11 +602,17 @@ class H(BaseHTTPRequestHandler):
                 path = str(o.get("path") or "")
                 data = o.get("data")
                 is_opt = path.startswith("options/")
-                valid_ops = (("add", "update", "delete", "reorder") if is_opt
-                             else ("set", "update", "delete"))
+                is_org = path.startswith("org/")
+                if is_opt:
+                    valid_ops = ("add", "update", "delete", "reorder")
+                elif is_org:
+                    valid_ops = ("set", "remove")
+                else:
+                    valid_ops = ("set", "update", "delete")
                 if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
-                if not (path.startswith("tasks/") or path.startswith("config/") or is_opt):
+                if not (path.startswith("tasks/") or path.startswith("config/")
+                        or is_opt or is_org):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -619,6 +632,8 @@ class H(BaseHTTPRequestHandler):
                             v = store.config_update(key, data or {})
                     elif kind == "options":
                         v = store.options_write(key, op, data or {})
+                    elif kind == "org":
+                        v = store.org_write(op, data or {})
                     else:
                         if op == "delete":
                             v = store.task_delete(key)

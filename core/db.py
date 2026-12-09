@@ -139,7 +139,7 @@ class Store:
             return v
 
     # ---------------------------------------------------------------- کارها
-    def _row_to_task(self, r, reminders, note):
+    def _row_to_task(self, r, reminders, note, collaborators=None):
         """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
         def num(v, d=0):
             try:
@@ -161,6 +161,8 @@ class Store:
             "area":        r["area"] or "",
             "sub":         r["sub"] or "",
             "person":      r["assignee"] or "",
+            "assigner":    r["assigner"] or "",
+            "collaborators": collaborators or [],
             "priority":    r["priority"] or "",
             "size":        r["size"] or "",
             "pct":         num(r["pct"], 0),
@@ -213,6 +215,18 @@ class Store:
             out[rid].append(entry)
         return out
 
+    def _collabs_of(self, record_ids):
+        """record_id → فهرست نام همکاران."""
+        out = {rid: [] for rid in record_ids}
+        if not record_ids:
+            return out
+        for row in self.con.execute(
+                "SELECT record_id, person FROM collaborator "
+                "ORDER BY record_id, rowid").fetchall():
+            if row["record_id"] in out:
+                out[row["record_id"]].append(row["person"])
+        return out
+
     def _notes_of(self, record_ids):
         """record_id → متنِ یادداشت (بدنهٔ قدیمی‌ترین comment همان کار)."""
         out = {rid: "" for rid in record_ids}
@@ -228,7 +242,7 @@ class Store:
         """دیکشنری id→task (shapeِ app.js) برای همهٔ کارهای فعال."""
         with self.lock:
             rows = self.con.execute(
-                "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.priority,t.size,"
+                "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.assigner,t.priority,t.size,"
                 "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,"
                 "t.repeat,t.repeat_every,t.repeat_unit,t.repeat_days,t.repeat_end,"
                 "t.repeat_count,t.repeat_left,t.repeat_until,t.remind_lead,"
@@ -238,10 +252,12 @@ class Store:
             ids = [r["id"] for r in rows]
             rem = self._reminders_of(ids)
             notes = self._notes_of(ids)
+            collabs = self._collabs_of(ids)
             out = {}
             for r in rows:
                 out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
-                                                 notes.get(r["id"], ""))
+                                                 notes.get(r["id"], ""),
+                                                 collabs.get(r["id"], []))
             return out
 
     def get_task(self, tid):
@@ -293,12 +309,29 @@ class Store:
         if exists:
             sets = ",".join("%s=?" % c for c in cols)
             self.con.execute("UPDATE task SET %s WHERE id=?" % sets, vals + [tid])
+            # assigner فقط وقتی صریحاً داده شده به‌روز می‌شود (مجوز سمت سرور کنترل می‌شود)
+            if "assigner" in d:
+                self.con.execute("UPDATE task SET assigner=? WHERE id=?",
+                                 (str(d.get("assigner") or ""), tid))
         else:
+            assigner = str(d.get("assigner") or actor)   # پیش‌فرض: سازندهٔ کار
             placeholders = ",".join("?" * (len(cols) + 3))
             self.con.execute(
                 "INSERT INTO task(id,assigner,creator,%s) VALUES(%s)"
                 % (",".join(cols), placeholders),
-                [tid, actor, actor] + vals)
+                [tid, assigner, actor] + vals)
+
+        # همکاران (collaborators) → جدول collaborator (جایگزینیِ کامل وقتی داده شده)
+        if "collaborators" in d:
+            self.con.execute("DELETE FROM collaborator WHERE record_id=?", (tid,))
+            seen = set()
+            for p in (d.get("collaborators") or []):
+                p = str(p).strip()
+                if p and p not in seen:
+                    seen.add(p)
+                    self.con.execute(
+                        "INSERT INTO collaborator(record_id,person) VALUES(?,?)",
+                        (tid, p))
 
         # reminders (آرایه) → جدول reminder
         self.con.execute("DELETE FROM reminder WHERE record_id=?", (tid,))

@@ -34,6 +34,13 @@ JS = os.path.join(HERE, "app.js")
 LOCK = threading.RLock()
 BUMP = threading.Condition(LOCK)
 
+# فونت مشترکِ صفحه‌های تولیدیِ سرور (ورود/خروج/لینک نامعتبر) — مثل خودِ اپ، Vazirmatn
+FONT_LINK = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
+             '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+             '<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700'
+             '&display=swap" rel="stylesheet">')
+FONT_FAM = "Vazirmatn,Vazir,Tahoma,sans-serif"
+
 store = Store(DBPATH)
 
 # اگر هیچ کاربری نیست، مالکِ پیش‌فرض را بساز و لینکش را چاپ کن
@@ -175,8 +182,9 @@ def can_assign_to(u, person):
     return a["assignTo"] == "all" or person in a["assignTo"]
 
 
-# فیلدهایی که یک «عضو» روی کار خودش اجازهٔ تغییرشان را دارد
-MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt"}
+# فیلدهایی که یک «عضو» (دارندهٔ فعلی کار) اجازهٔ تغییرشان را دارد.
+# collaborators را دارندهٔ فعلی هم می‌تواند بچیند؛ assigner بیرون است (فقط مالک/مدیر).
+MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators"}
 
 
 def may_write(u, op, path, data):
@@ -267,12 +275,12 @@ class H(BaseHTTPRequestHandler):
                   'autocomplete="new-password" required minlength="6"></label>'
                   if setting else "")
         errbox = ('<p class="err">%s</p>' % html.escape(err)) if err else ""
-        body = """<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+        body = ("""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">""" + FONT_LINK + """
 <title>%s — دفتر کارها</title>
 <style>
  :root{color-scheme:light dark}
- body{font-family:Vazirmatn,Vazir,system-ui,sans-serif;background:#f4f6f8;color:#16202a;
+ body{font-family:Vazirmatn,Vazir,Tahoma,sans-serif;background:#f4f6f8;color:#16202a;
    margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
  @media (prefers-color-scheme:dark){body{background:#0f1720;color:#e7edf3}
    .card{background:#16202a;border-color:#2a3a4a}
@@ -301,7 +309,7 @@ class H(BaseHTTPRequestHandler):
  <button type="submit">%s</button>
 </form></body></html>""" % (title, title, name, intro, errbox, t,
                             "new-password" if setting else "current-password",
-                            second, title)
+                            second, title))
         return self._send(200 if not err else 401, body, "text/html; charset=utf-8")
 
     def _login(self, q, u, how):
@@ -473,8 +481,8 @@ class H(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False), extra=extra)
 
     def _deny(self):
-        self._send(403, "<!doctype html><meta charset=utf-8>"
-                        "<body style='font-family:sans-serif;direction:rtl;"
+        self._send(403, "<!doctype html><html lang=fa dir=rtl><meta charset=utf-8>" + FONT_LINK +
+                        "<body style='font-family:" + FONT_FAM + ";direction:rtl;"
                         "text-align:center;padding:60px'>"
                         "<h2>این لینک معتبر نیست</h2>"
                         "<p>لینک شخصی خودتان را باز کنید.</p>",
@@ -524,7 +532,8 @@ class H(BaseHTTPRequestHandler):
             sid = self._cookie("s")
             store.drop_session(sid)
             return self._send(200,
-                "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;"
+                "<!doctype html><html lang=fa dir=rtl><meta charset=utf-8>" + FONT_LINK +
+                "<body style='font-family:" + FONT_FAM + ";"
                 "direction:rtl;text-align:center;padding:60px'><h2>از حساب بیرون آمدید</h2>"
                 "<p>برای ورود دوباره، لینک شخصی خودتان را باز کنید.</p>",
                 "text/html; charset=utf-8",

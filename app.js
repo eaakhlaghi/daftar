@@ -1144,7 +1144,8 @@
   /* بدون در نظر گرفتن حوزه/زیردسته — برای شمارش روی تب‌ها */
   function passesBase(t){
     if(filter.tab === "mine" && t.person !== ME.name) return false;
-    if(filter.tab === "deleg" && (!t.person || t.person === ME.name)) return false;
+    if(filter.tab === "deleg" && !(t.assigner === ME.name && t.person !== ME.name)) return false;
+    if(filter.tab === "collab" && (t.collaborators || []).indexOf(ME.name) < 0) return false;
     if(filter.status === "open" && t.status === "done") return false;
     if(filter.status === "done" && t.status !== "done") return false;
     if(filter.prio !== "all" && t.priority !== filter.prio) return false;
@@ -1594,6 +1595,7 @@
     }
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
     meta.appendChild(labelled("شخص", cellPerson(t)));
+    addRoleMeta(meta, t);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("زیردسته", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -1621,6 +1623,15 @@
       li.appendChild(acts);
     }
     return li;
+  }
+
+  /* نمایش ارجاع‌دهنده و همکاران کنار «شخص» در نماها (خواندنی) */
+  function addRoleMeta(meta, t){
+    if(t.assigner && t.assigner !== t.person)
+      meta.appendChild(labelled("ارجاع‌دهنده", document.createTextNode(t.assigner)));
+    var cs = t.collaborators || [];
+    if(cs.length)
+      meta.appendChild(labelled("همکاران", document.createTextNode(cs.join("، "))));
   }
 
   function field(labelText, el){
@@ -1664,6 +1675,21 @@
     var person = document.createElement("input");
     person.type="text"; person.value = draft.person; person.setAttribute("list","people-list");
     person.addEventListener("input", function(){ draft.person = person.value; });
+
+    /* سه نقش: ارجاع‌دهنده (فقط مالک/مدیر) و همکاران (مالک/مدیر + دارندهٔ فعلی) */
+    var assigner = document.createElement("input");
+    assigner.type="text"; assigner.value = draft.assigner || "";
+    assigner.setAttribute("list","people-list");
+    assigner.disabled = !canEditAll();
+    assigner.addEventListener("input", function(){ draft.assigner = assigner.value; });
+
+    var collab = document.createElement("input");
+    collab.type="text"; collab.value = (draft.collaborators || []).join("، ");
+    collab.placeholder = "نام‌ها را با ، جدا کنید";
+    collab.addEventListener("input", function(){
+      draft.collaborators = collab.value.split(/[،,]/).map(function(s){ return s.trim(); })
+                               .filter(function(s){ return s; });
+    });
 
     var prog = document.createElement("select");
     fillSelect(prog, PROGS.slice(), null, PROGS.indexOf(draft.progress) >= 0 ? draft.progress : "شروع‌نشده");
@@ -1938,6 +1964,10 @@
     r3.appendChild(field("پروژه", proj));
     r3.appendChild(field("مرحله", prog));
     form.appendChild(r3);
+    var r3d = document.createElement("div"); r3d.className="row";
+    r3d.appendChild(field("ارجاع‌دهنده", assigner));
+    r3d.appendChild(field("همکاران", collab));
+    form.appendChild(r3d);
     var r3b = document.createElement("div"); r3b.className="row";
     r3b.appendChild(field("حجم کار", szSel));
     r3b.appendChild(field("درصد پیشرفت", pctIn));
@@ -2181,6 +2211,7 @@
     }
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
     meta.appendChild(labelled("شخص", cellPerson(t)));
+    addRoleMeta(meta, t);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("زیردسته", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -3545,6 +3576,7 @@
       title:t.title||"", area:t.area||"", sub:t.sub||"", due:t.due||"",
       priority: PRIOS.indexOf(t.priority)>=0 ? t.priority : "متوسط",
       person:t.person||"", project:t.project||"",
+      assigner:t.assigner||"", collaborators:(t.collaborators||[]).slice(),
       reminders: remindersOf(t),
       repeatEvery: repEvery(t), repeatUnit: repUnit(t), repeatDays: repDays(t),
       repeatEnd: t.repeatEnd || "never", repeatCount: t.repeatCount || 0,
@@ -3581,7 +3613,9 @@
       repeatLeft: draft.repeatEnd === "count"
         ? (draft.repeatLeft === null ? (draft.repeatCount || 0) : draft.repeatLeft)
         : null,
-      repeatUntil: draft.repeatUntil || ""
+      repeatUntil: draft.repeatUntil || "",
+      collaborators: (draft.collaborators || []),
+      assigner: (draft.assigner || "").trim()
     };
     var rp = remindPatch(draft.reminders);
     patch.reminders = rp.reminders;
@@ -4695,7 +4729,9 @@
         id:d.id,
         title:o.title||"", area:o.area||"", sub:o.sub||"", due:o.due||"",
         priority: PRIOS.indexOf(o.priority)>=0 ? o.priority : "متوسط",
-        person:o.person||"", progress: stg,
+        person:o.person||"", assigner:o.assigner||"",
+        collaborators: Array.isArray(o.collaborators) ? o.collaborators.slice() : [],
+        progress: stg,
         num: (function(v){ var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; })(o.num),
         rank: (function(v){ var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; })(o.rank),
         rankDate: o.rankDate || "",

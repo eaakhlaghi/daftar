@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+core/db.py — لایهٔ دادهٔ SQLite برای دفتر کارها (گام ۲).
+
+هدف: پشت همان API قدیمی (data.json) بنشیند تا app.js فعلی دست‌نخورده کار کند،
+ولی داده‌ها در SQLite و به صورت «کاملاً ساختاریافته» ذخیره شوند — هیچ فیلدی دور
+ریخته نمی‌شود؛ هر فیلدِ فرانت‌اند خانهٔ نوع‌دارِ خودش را دارد:
+
+  - فیلدهای ستونی  → جدول‌های record / task
+  - آرایهٔ reminders → جدول فرزند reminder (یک ردیف در هر عضو)
+  - یادداشت (note)  → جدول comment (یک نظرِ «note» در هر کار)
+  - status          → مشتق از progress (داده‌ی اضافی ذخیره نمی‌شود)
+  - تنظیمات config/* → جدول سندگونهٔ config (JSON، round-trip بدون اتلاف)
+
+فقط کتابخانهٔ استاندارد پایتون + sqlite3. هیچ پکیجی نصب نمی‌شود.
+"""
+
+import os
+import json
+import time
+import sqlite3
+import threading
+import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SCHEMA = os.path.join(ROOT, "db", "schema.sql")
+
+DONE_STAGE = "انجام‌شده"
+
+# نگاشت «کلید فرانت‌اند» → «ستونِ جدول task» (فیلدهای تک‌مقداریِ ستونی)
+TASK_COLS = [
+    # (کلید app.js, ستون task, نوع پایتونی: 'int'|'text'|'json'|'intnull')
+    ("area",        "area",         "text"),
+    ("sub",         "sub",          "text"),
+    ("person",      "assignee",     "text"),
+    ("priority",    "priority",     "text"),
+    ("size",        "size",         "text"),
+    ("pct",         "pct",          "int"),
+    ("progress",    "progress",     "text"),
+    ("due",         "due",          "text"),
+    ("rank",        "rank",         "int"),
+    ("rankDate",    "rank_date",    "text"),
+    ("num",         "num",          "int"),
+    ("project",     "project",      "text"),
+    ("repeat",      "repeat",       "text"),
+    ("repeatEvery", "repeat_every", "int"),
+    ("repeatUnit",  "repeat_unit",  "text"),
+    ("repeatDays",  "repeat_days",  "json"),
+    ("repeatEnd",   "repeat_end",   "text"),
+    ("repeatCount", "repeat_count", "int"),
+    ("repeatLeft",  "repeat_left",  "intnull"),
+    ("repeatUntil", "repeat_until", "text"),
+    ("remindLead",  "remind_lead",  "text"),
+    ("remindAt",    "remind_at",    "text"),
+    ("createdAt",   "created_raw",  "text"),
+    ("doneAt",      "done_at",      "text"),
+]
+
+# ستون‌هایی که این لایه ممکن است لازم باشد روی دیتابیسِ موجود هم تضمین کند
+# (برای ارتقای daftar.db بدون مهاجرت دوباره).
+_TASK_ADD = [
+    ("num", "INTEGER"), ("project", "TEXT"), ("repeat", "TEXT"),
+    ("repeat_every", "INTEGER"), ("repeat_unit", "TEXT"), ("repeat_days", "TEXT"),
+    ("repeat_end", "TEXT"), ("repeat_count", "INTEGER"), ("repeat_left", "INTEGER"),
+    ("repeat_until", "TEXT"), ("remind_lead", "TEXT"), ("remind_at", "TEXT"),
+    ("created_raw", "TEXT"),
+]
+_REMINDER_ADD = [("ord", "INTEGER DEFAULT 0")]
+
+
+def parse_iso(s):
+    """رشتهٔ createdAt کلاینت (ISO) → epoch ثانیه. اگر نشد، زمان حال."""
+    if not s:
+        return int(time.time())
+    try:
+        t = str(s).replace("Z", "+00:00")
+        return int(datetime.datetime.fromisoformat(t).timestamp())
+    except Exception:
+        return int(time.time())
+
+
+class Store:
+    """دسترسی هم‌زمان‌امن به daftar.db. تمام متدها زیر یک قفلِ reentrant اجرا می‌شوند."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        self.con = sqlite3.connect(path, check_same_thread=False)
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("PRAGMA foreign_keys = ON")
+        self.con.execute("PRAGMA journal_mode = WAL")
+        self._ensure_schema()
+
+    # ---------------------------------------------------------------- اسکیما
+    def _ensure_schema(self):
+        with self.lock:
+            with open(SCHEMA, encoding="utf-8") as f:
+                self.con.executescript(f.read())
+            self._add_missing("task", _TASK_ADD)
+            self._add_missing("reminder", _REMINDER_ADD)
+            # نسخهٔ داده برای long-poll
+            row = self.con.execute(
+                "SELECT v FROM meta WHERE k='data_version'").fetchone()
+            if row is None:
+                self.con.execute(
+                    "INSERT INTO meta(k,v) VALUES('data_version','1')")
+            self.con.commit()
+
+    def _add_missing(self, table, cols):
+        have = {r["name"] for r in
+                self.con.execute("PRAGMA table_info(%s)" % table).fetchall()}
+        for name, decl in cols:
+            if name not in have:
+                self.con.execute(
+                    "ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+
+    # ---------------------------------------------------------------- نسخه
+    def version(self):
+        with self.lock:
+            row = self.con.execute(
+                "SELECT v FROM meta WHERE k='data_version'").fetchone()
+            return int(row["v"]) if row else 0
+
+    def _bump(self):
+        v = self.version() + 1
+        self.con.execute(
+            "INSERT OR REPLACE INTO meta(k,v) VALUES('data_version',?)", (str(v),))
+        return v
+
+    def touch(self):
+        """افزایش نسخه بدون تغییر داده (مثلاً پس از ساختن رمز/حساب)."""
+        with self.lock:
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    # ---------------------------------------------------------------- کارها
+    def _row_to_task(self, r, reminders, note):
+        """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
+        def num(v, d=0):
+            try:
+                n = int(v)
+                return n
+            except Exception:
+                return d
+        progress = r["progress"] or ""
+        done_at = r["done_at"] or ""
+        status = "done" if (progress == DONE_STAGE or done_at) else "open"
+        days = []
+        if r["repeat_days"]:
+            try:
+                days = json.loads(r["repeat_days"]) or []
+            except Exception:
+                days = []
+        return {
+            "title":       r["title"] or "",
+            "area":        r["area"] or "",
+            "sub":         r["sub"] or "",
+            "person":      r["assignee"] or "",
+            "priority":    r["priority"] or "",
+            "size":        r["size"] or "",
+            "pct":         num(r["pct"], 0),
+            "progress":    progress,
+            "status":      status,
+            "due":         r["due"] or "",
+            "rank":        num(r["rank"], 0),
+            "rankDate":    r["rank_date"] or "",
+            "num":         num(r["num"], 0),
+            "project":     r["project"] or "",
+            "repeat":      r["repeat"] or "",
+            "repeatEvery": num(r["repeat_every"], 1),
+            "repeatUnit":  r["repeat_unit"] or "week",
+            "repeatDays":  days,
+            "repeatEnd":   r["repeat_end"] or "never",
+            "repeatCount": num(r["repeat_count"], 0),
+            "repeatLeft":  (None if r["repeat_left"] is None else num(r["repeat_left"], 0)),
+            "repeatUntil": r["repeat_until"] or "",
+            "remindLead":  ("" if r["remind_lead"] is None else str(r["remind_lead"])),
+            "remindAt":    r["remind_at"] or "",
+            "reminders":   reminders,
+            "doneAt":      done_at,
+            "note":        note,
+            "createdAt":   r["created_raw"] or "",
+        }
+
+    def _reminders_of(self, record_ids):
+        """record_id → آرایهٔ reminders (بازسازیِ دقیق از جدول reminder)."""
+        out = {rid: [] for rid in record_ids}
+        if not record_ids:
+            return out
+        rows = self.con.execute(
+            "SELECT record_id,kind,at_value,clock FROM reminder "
+            "ORDER BY record_id, ord, id").fetchall()
+        for row in rows:
+            rid = row["record_id"]
+            if rid not in out:
+                continue
+            kind = row["kind"]
+            at_value = row["at_value"]
+            clock = row["clock"] or ""
+            if kind == "date":
+                entry = {"lead": None, "at": at_value or "", "time": clock}
+            else:
+                try:
+                    lead = int(at_value)
+                except Exception:
+                    lead = at_value or ""
+                entry = {"lead": lead, "at": "", "time": clock}
+            out[rid].append(entry)
+        return out
+
+    def _notes_of(self, record_ids):
+        """record_id → متنِ یادداشت (بدنهٔ قدیمی‌ترین comment همان کار)."""
+        out = {rid: "" for rid in record_ids}
+        rows = self.con.execute(
+            "SELECT record_id, body FROM comment WHERE id IN "
+            "(SELECT MIN(id) FROM comment GROUP BY record_id)").fetchall()
+        for row in rows:
+            if row["record_id"] in out:
+                out[row["record_id"]] = row["body"] or ""
+        return out
+
+    def list_tasks(self):
+        """دیکشنری id→task (shapeِ app.js) برای همهٔ کارهای فعال."""
+        with self.lock:
+            rows = self.con.execute(
+                "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.priority,t.size,"
+                "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,"
+                "t.repeat,t.repeat_every,t.repeat_unit,t.repeat_days,t.repeat_end,"
+                "t.repeat_count,t.repeat_left,t.repeat_until,t.remind_lead,"
+                "t.remind_at,t.created_raw,t.done_at "
+                "FROM record r JOIN task t ON t.id=r.id "
+                "WHERE r.type='task' AND r.active=1").fetchall()
+            ids = [r["id"] for r in rows]
+            rem = self._reminders_of(ids)
+            notes = self._notes_of(ids)
+            out = {}
+            for r in rows:
+                out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
+                                                 notes.get(r["id"], ""))
+            return out
+
+    def get_task(self, tid):
+        with self.lock:
+            tasks = self.list_tasks()
+            return tasks.get(tid)
+
+    # ---- نوشتن کار (تجزیهٔ دیکشنری app.js به ستون/جدول‌های نوع‌دار) --------
+    def _coerce(self, kind, v):
+        if v is None:
+            return None
+        if kind == "int":
+            try:
+                return int(v)
+            except Exception:
+                return 0
+        if kind == "intnull":
+            try:
+                return int(v)
+            except Exception:
+                return None
+        if kind == "json":
+            return json.dumps(v if v is not None else [], ensure_ascii=False)
+        return str(v)
+
+    def _write_task(self, tid, d, actor, now):
+        """نوشتن کاملِ فیلدهای مرئیِ app.js برای یک کار (ساخت یا جایگزینی)."""
+        exists = self.con.execute(
+            "SELECT 1 FROM record WHERE id=?", (tid,)).fetchone() is not None
+        title = str(d.get("title") or "")
+        progress = str(d.get("progress") or "")
+        created_epoch = parse_iso(d.get("createdAt"))
+
+        if exists:
+            self.con.execute(
+                "UPDATE record SET title=?,stage=?,updated_by=?,updated_at=?,active=1 "
+                "WHERE id=?", (title, progress, actor, now, tid))
+        else:
+            self.con.execute(
+                "INSERT INTO record(id,type,title,stage,created_by,created_at,"
+                "updated_by,updated_at,active) VALUES(?,?,?,?,?,?,?,?,1)",
+                (tid, "task", title, progress, actor, created_epoch, actor, now))
+
+        # ستون‌های جدول task
+        cols, vals = [], []
+        for key, col, kind in TASK_COLS:
+            cols.append(col)
+            vals.append(self._coerce(kind, d.get(key)))
+        if exists:
+            sets = ",".join("%s=?" % c for c in cols)
+            self.con.execute("UPDATE task SET %s WHERE id=?" % sets, vals + [tid])
+        else:
+            placeholders = ",".join("?" * (len(cols) + 3))
+            self.con.execute(
+                "INSERT INTO task(id,assigner,creator,%s) VALUES(%s)"
+                % (",".join(cols), placeholders),
+                [tid, actor, actor] + vals)
+
+        # reminders (آرایه) → جدول reminder
+        self.con.execute("DELETE FROM reminder WHERE record_id=?", (tid,))
+        rems = d.get("reminders")
+        if isinstance(rems, list):
+            for i, e in enumerate(rems):
+                if not isinstance(e, dict):
+                    continue
+                at = e.get("at")
+                if at:
+                    kind, at_value = "date", str(at)
+                else:
+                    kind, at_value = "lead", ("" if e.get("lead") in (None, "")
+                                              else str(e.get("lead")))
+                self.con.execute(
+                    "INSERT INTO reminder(record_id,kind,at_value,clock,ord) "
+                    "VALUES(?,?,?,?,?)",
+                    (tid, kind, at_value, str(e.get("time") or ""), i))
+
+        # note → جدول comment (یک نظرِ یادداشت در هر کار)
+        note = d.get("note")
+        if note is not None:
+            note = str(note)
+            row = self.con.execute(
+                "SELECT MIN(id) AS mid FROM comment WHERE record_id=?",
+                (tid,)).fetchone()
+            mid = row["mid"] if row else None
+            if note.strip() == "":
+                if mid is not None:
+                    self.con.execute("DELETE FROM comment WHERE id=?", (mid,))
+            elif mid is not None:
+                self.con.execute(
+                    "UPDATE comment SET body=?,edited_at=? WHERE id=?",
+                    (note, now, mid))
+            else:
+                self.con.execute(
+                    "INSERT INTO comment(record_id,author,body,created_at) "
+                    "VALUES(?,?,?,?)", (tid, actor, note, now))
+
+    def task_set(self, tid, data, actor):
+        with self.lock:
+            now = int(time.time())
+            self._write_task(tid, data or {}, actor, now)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def task_update(self, tid, patch, actor):
+        with self.lock:
+            cur = self.get_task(tid) or {}
+            merged = dict(cur)
+            for k, val in (patch or {}).items():
+                if isinstance(val, dict) and val.get("__delete__"):
+                    merged.pop(k, None)
+                else:
+                    merged[k] = val
+            now = int(time.time())
+            self._write_task(tid, merged, actor, now)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def task_delete(self, tid):
+        with self.lock:
+            # حذف واقعی (مطابق رفتار API قدیمی)؛ CASCADE فرزندها را پاک می‌کند
+            self.con.execute("DELETE FROM record WHERE id=?", (tid,))
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    # ---------------------------------------------------------------- config
+    def get_config(self):
+        with self.lock:
+            out = {}
+            for row in self.con.execute("SELECT k,v FROM config").fetchall():
+                try:
+                    out[row["k"]] = json.loads(row["v"])
+                except Exception:
+                    out[row["k"]] = {}
+            return out
+
+    def config_set(self, key, data):
+        with self.lock:
+            self.con.execute(
+                "INSERT OR REPLACE INTO config(k,v) VALUES(?,?)",
+                (key, json.dumps(data, ensure_ascii=False)))
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def config_update(self, key, data):
+        with self.lock:
+            row = self.con.execute(
+                "SELECT v FROM config WHERE k=?", (key,)).fetchone()
+            cur = {}
+            if row:
+                try:
+                    cur = json.loads(row["v"])
+                except Exception:
+                    cur = {}
+            if not isinstance(cur, dict):
+                cur = {}
+            cur.update(data or {})
+            self.con.execute(
+                "INSERT OR REPLACE INTO config(k,v) VALUES(?,?)",
+                (key, json.dumps(cur, ensure_ascii=False)))
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def config_delete(self, key):
+        with self.lock:
+            self.con.execute("DELETE FROM config WHERE k=?", (key,))
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    # ---------------------------------------------------------------- کاربران
+    def list_users(self):
+        with self.lock:
+            return [dict(r) for r in self.con.execute(
+                "SELECT name,role,token,pass,person_code FROM app_user "
+                "ORDER BY rowid").fetchall()]
+
+    def get_user_by_name(self, name):
+        with self.lock:
+            r = self.con.execute(
+                "SELECT name,role,token,pass,person_code FROM app_user "
+                "WHERE name=?", (name,)).fetchone()
+            return dict(r) if r else None
+
+    def add_user(self, name, role, token):
+        with self.lock:
+            self.con.execute(
+                "INSERT OR IGNORE INTO app_user(name,role,token) VALUES(?,?,?)",
+                (name, role, token))
+            self.con.commit()
+
+    def remove_user(self, name):
+        with self.lock:
+            self.con.execute("DELETE FROM app_user WHERE name=?", (name,))
+            self.con.commit()
+
+    def set_pass(self, name, pass_hash):
+        with self.lock:
+            self.con.execute(
+                "UPDATE app_user SET pass=? WHERE name=?", (pass_hash, name))
+            self.con.commit()
+
+    def clear_pass(self, name):
+        with self.lock:
+            self.con.execute(
+                "UPDATE app_user SET pass=NULL WHERE name=?", (name,))
+            self.con.commit()
+
+    # ---------------------------------------------------------------- نشست‌ها
+    def new_session(self, sid, name):
+        with self.lock:
+            self.con.execute(
+                "INSERT OR REPLACE INTO session(sid,name,created) VALUES(?,?,?)",
+                (sid, name, int(time.time())))
+            self.con.commit()
+
+    def session_name(self, sid):
+        with self.lock:
+            if not sid:
+                return None
+            r = self.con.execute(
+                "SELECT name FROM session WHERE sid=?", (sid,)).fetchone()
+            return r["name"] if r else None
+
+    def drop_session(self, sid):
+        with self.lock:
+            self.con.execute("DELETE FROM session WHERE sid=?", (sid,))
+            self.con.commit()
+
+    def drop_sessions_of(self, name):
+        with self.lock:
+            self.con.execute("DELETE FROM session WHERE name=?", (name,))
+            self.con.commit()

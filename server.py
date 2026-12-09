@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-دفتر کارها — سرور
+دفتر کارها — سرور (نسخهٔ SQLite، گام ۲)
 فقط کتابخانهٔ استاندارد پایتون. هیچ پکیجی نصب نمی‌شود.
 
 اجرا:   python3 server.py            (پورت ۸۷۰۰)
         python3 server.py 9000       (پورت دلخواه)
 
 کنار این فایل باید index.html و app.css و app.js باشند.
-users.json و data.json خودشان ساخته می‌شوند.
+داده در daftar.db (SQLite) است؛ با db/migrate_from_json.py از data.json ساخته می‌شود.
+API دقیقاً همان قبلی است تا app.js فعلی دست‌نخورده کار کند:
+  GET  /                اپ (پشت ورود)
+  GET  /app.css /app.js فایل‌های جانبی
+  GET  /logout          خروج از نشست
+  GET  /api/state?since=N   وضعیت + long-poll
+  POST /api/login       ورود/ساخت رمز
+  POST /api/write       ops: set/update/delete روی tasks/* و config/*
+  POST /api/users       مدیریت حساب‌ها (فقط مالک)
 """
 
-import json, os, sys, time, threading, secrets, html, mimetypes, hashlib, hmac
+import json, os, sys, time, threading, secrets, html, hashlib, hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+from core.db import Store
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data.json")
-USERS = os.path.join(HERE, "users.json")
-SESS = os.path.join(HERE, "sessions.json")
+DBPATH = os.path.join(HERE, "daftar.db")
 APP = os.path.join(HERE, "index.html")
 CSS = os.path.join(HERE, "app.css")
 JS = os.path.join(HERE, "app.js")
@@ -26,66 +34,13 @@ JS = os.path.join(HERE, "app.js")
 LOCK = threading.RLock()
 BUMP = threading.Condition(LOCK)
 
-PROGS = ["نشده", "در جریان", "منتظر دیگران", "انجام‌شده"]
-SIZES = ["خیلی کم", "کم", "متوسط", "زیاد", "خیلی زیاد"]
+store = Store(DBPATH)
 
-# فیلدهایی که یک «عضو» روی کار خودش اجازهٔ تغییرشان را دارد
-MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt"}
-
-
-# ---------------------------------------------------------------- ذخیره‌سازی
-
-def _load(path, default):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return default
-
-
-def _save(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def load_data():
-    d = _load(DATA, None)
-    if d is None:
-        d = {"version": 1, "tasks": {}, "config": {}}
-        _save(DATA, d)
-    d.setdefault("version", 1)
-    d.setdefault("tasks", {})
-    d.setdefault("config", {})
-    return d
-
-
-def load_users():
-    u = _load(USERS, None)
-    if u is None:
-        u = {"users": [{"name": "احسان", "role": "owner",
-                        "token": secrets.token_urlsafe(18)}]}
-        _save(USERS, u)
-        sys.stderr.write("\nusers.json ساخته شد. لینک مالک:\n  /?k=%s\n\n"
-                         % u["users"][0]["token"])
-    return u
-
-
-def load_sessions():
-    s = _load(SESS, None)
-    if s is None:
-        s = {"sessions": {}}
-        _save(SESS, s)
-    s.setdefault("sessions", {})
-    return s
-
-
-DB = load_data()
-US = load_users()
-SS = load_sessions()
+# اگر هیچ کاربری نیست، مالکِ پیش‌فرض را بساز و لینکش را چاپ کن
+if not store.list_users():
+    tok = secrets.token_urlsafe(18)
+    store.add_user("احسان", "owner", tok)
+    sys.stderr.write("\nمالک ساخته شد. لینک مالک:\n  /?k=%s\n\n" % tok)
 
 # شمارش تلاش ناموفق ورود، به ازای نام و به ازای آی‌پی
 FAILS = {}
@@ -122,36 +77,22 @@ def has_pw(u):
 
 def new_session(name):
     sid = secrets.token_urlsafe(24)
-    SS["sessions"][sid] = {"name": name, "created": int(time.time())}
-    _save(SESS, SS)
+    store.new_session(sid, name)
     return sid
 
 
 def session_user(sid):
     if not sid:
         return None
-    rec = SS["sessions"].get(sid)
-    if not rec:
+    name = store.session_name(sid)
+    if not name:
         return None
-    for u in US.get("users", []):
-        if u.get("name") == rec.get("name"):
-            return u
-    return None
+    return store.get_user_by_name(name)
 
 
-def drop_sessions_of(name):
-    keep = {}
-    for sid, rec in SS["sessions"].items():
-        if rec.get("name") != name:
-            keep[sid] = rec
-    SS["sessions"] = keep
-    _save(SESS, SS)
-
-
-def drop_session(sid):
-    if sid and sid in SS["sessions"]:
-        del SS["sessions"][sid]
-        _save(SESS, SS)
+def notify():
+    with BUMP:
+        BUMP.notify_all()
 
 
 def fail_key(name, ip):
@@ -181,27 +122,19 @@ def clear_fails(name, ip):
     FAILS.pop(fail_key(name, ip), None)
 
 
-def bump_and_save():
-    DB["version"] += 1
-    _save(DATA, DB)
-    with BUMP:
-        BUMP.notify_all()
-    return DB["version"]
-
-
 # ---------------------------------------------------------------- دسترسی
 
 def user_by_token(tok):
     if not tok:
         return None
-    for u in US.get("users", []):
+    for u in store.list_users():
         if secrets.compare_digest(str(u.get("token", "")), str(tok)):
             return u
     return None
 
 
 def acl_of(name):
-    roles = (DB["config"].get("access") or {}).get("roles") or {}
+    roles = (store.get_config().get("access") or {}).get("roles") or {}
     a = roles.get(name) or {}
 
     def g(v):
@@ -242,6 +175,10 @@ def can_assign_to(u, person):
     return a["assignTo"] == "all" or person in a["assignTo"]
 
 
+# فیلدهایی که یک «عضو» روی کار خودش اجازهٔ تغییرشان را دارد
+MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt"}
+
+
 def may_write(u, op, path, data):
     """خروجی: (مجاز؟, دادهٔ پالوده‌شده, پیام خطا)"""
     role = u.get("role")
@@ -260,7 +197,7 @@ def may_write(u, op, path, data):
         return False, None, "مسیر ناشناخته."
 
     tid = path.split("/", 1)[1]
-    cur = DB["tasks"].get(tid)
+    cur = store.get_task(tid)
 
     if op == "delete":
         return False, None, "حذف کار فقط به دست مالک انجام می‌شود."
@@ -291,29 +228,30 @@ def may_write(u, op, path, data):
 
 def state_for(u):
     tasks = []
-    for tid, t in DB["tasks"].items():
+    for tid, t in store.list_tasks().items():
         if can_see(u, t):
             d = dict(t)
             d["id"] = tid
             tasks.append(d)
-    cfg = dict(DB["config"])
+    cfg = store.get_config()
     if u.get("role") != "owner":
         cfg.pop("access", None)        # جدول دسترسی‌ها فقط مال مالک است
     a = acl_of(u.get("name", ""))
     me = {"name": u.get("name", ""), "role": u.get("role", "member"), "acl": a,
           "people": [], "users": []}
     if u.get("role") == "owner":
-        me["people"] = [x.get("name", "") for x in US.get("users", [])]
+        allu = store.list_users()
+        me["people"] = [x.get("name", "") for x in allu]
         me["users"] = [{"name": x.get("name", ""), "role": x.get("role", "member"),
                         "token": x.get("token", ""), "haspass": has_pw(x)}
-                       for x in US.get("users", [])]
-    return {"version": DB["version"], "me": me, "tasks": tasks, "config": cfg}
+                       for x in allu]
+    return {"version": store.version(), "me": me, "tasks": tasks, "config": cfg}
 
 
 # ---------------------------------------------------------------- وب
 
 class H(BaseHTTPRequestHandler):
-    server_version = "Daftar/1.0"
+    server_version = "Daftar/2.0"
     protocol_version = "HTTP/1.1"
 
     def _login_page(self, u, tok, setting, err):
@@ -415,9 +353,9 @@ class H(BaseHTTPRequestHandler):
                     if wants_json:
                         return self._json(400, {"error": msg})
                     return self._login_page(target, tok, True, msg)
-                target["pass"] = hash_pw(pw)
-                _save(USERS, US)
-                bump_and_save()
+                store.set_pass(name, hash_pw(pw))
+                store.touch()
+                notify()
             else:
                 time.sleep(0.4)        # کمی کند کردن حملهٔ حدس رمز
                 if not check_pw(pw, target.get("pass")):
@@ -445,33 +383,24 @@ class H(BaseHTTPRequestHandler):
             return self._json(400, {"error": "درخواست نامعتبر."})
 
         with LOCK:
-            users = US.setdefault("users", [])
-            found = None
-            for x in users:
-                if x.get("name") == name:
-                    found = x
-                    break
+            found = store.get_user_by_name(name)
 
             if op == "add":
                 if found is None:
-                    found = {"name": name, "role": "member",
-                             "token": secrets.token_urlsafe(18)}
-                    users.append(found)
-                    _save(USERS, US)
+                    store.add_user(name, "member", secrets.token_urlsafe(18))
             elif op == "resetpass":
                 if found is None:
                     return self._json(404, {"error": "چنین کاربری نیست."})
-                found.pop("pass", None)
-                _save(USERS, US)
-                drop_sessions_of(name)   # نشست‌های بازش بسته می‌شوند
+                store.clear_pass(name)
+                store.drop_sessions_of(name)   # نشست‌های بازش بسته می‌شوند
             else:
                 if found is not None:
                     if found.get("role") == "owner":
                         return self._json(400, {"error": "حساب مالک برداشته نمی‌شود."})
-                    users.remove(found)
-                    _save(USERS, US)
-                    drop_sessions_of(name)
-            bump_and_save()
+                    store.remove_user(name)
+                    store.drop_sessions_of(name)
+            store.touch()
+            notify()
         return self._json(200, {"ok": True})
 
     def log_message(self, fmt, *args):
@@ -503,11 +432,9 @@ class H(BaseHTTPRequestHandler):
         """(کاربر, وضعیت) — وضعیت: ok | need_pass | set_pass | none
 
         اگر لینک شخصی (?k=) در آدرس باشد و به کاربری غیر از نشستِ فعلی اشاره کند،
-        لینک برنده است: نشست قبلی روی همان مرورگر (مثلاً مالک که برای تست وارد شده)
-        کنار می‌رود و همان کسی که لینکش باز شده باید وارد شود. این دقیقاً جلوی مشکلی
-        را می‌گیرد که «سولماز لینکش را باز می‌کند ولی کارهای مالک را می‌بیند».
-        فراخوان‌های API توکن را در آدرس نمی‌فرستند، پس این فقط روی باز شدن خودِ صفحه
-        اثر می‌گذارد و کار معمول را به‌هم نمی‌زند."""
+        لینک برنده است: نشست قبلی روی همان مرورگر کنار می‌رود و همان کسی که لینکش
+        باز شده باید وارد شود. فراخوان‌های API توکن را در آدرس نمی‌فرستند، پس این فقط
+        روی باز شدن خودِ صفحه اثر می‌گذارد."""
         su = session_user(self._cookie("s"))
         url_tok = q["k"][0] if ("k" in q and q["k"]) else ""
         if url_tok:
@@ -533,7 +460,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        for k, v in (extra or {}):
+        for k, v in (extra or []):
             self.send_header(k, v)
         self.end_headers()
         try:
@@ -565,7 +492,6 @@ class H(BaseHTTPRequestHandler):
             if how == "need_pass":
                 return self._login_page(u, tok, False, "")
             if how == "set_pass":
-                # هر کس بار اول باید رمز بسازد — مالک هم. بدون رمز، لینک وارد برنامه نمی‌شود.
                 return self._login_page(u, tok, True, "")
             try:
                 with open(APP, "rb") as f:
@@ -580,7 +506,6 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, body, "text/html; charset=utf-8", extra)
 
         if p.path in ("/app.css", "/app.js"):
-            # فایل‌های جانبی صفحه — پشت همان احراز هویت صفحهٔ اصلی
             if not self._api_ok(u, how):
                 return self._json(401, {"error": "unauthorized"})
             path, ctype = ((CSS, "text/css; charset=utf-8")
@@ -596,7 +521,7 @@ class H(BaseHTTPRequestHandler):
 
         if p.path == "/logout":
             sid = self._cookie("s")
-            drop_session(sid)
+            store.drop_session(sid)
             return self._send(200,
                 "<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;"
                 "direction:rtl;text-align:center;padding:60px'><h2>از حساب بیرون آمدید</h2>"
@@ -616,10 +541,10 @@ class H(BaseHTTPRequestHandler):
                 # انتظار تا تغییر بعدی، حداکثر ۲۵ ثانیه
                 end = time.time() + 25
                 with BUMP:
-                    while DB["version"] <= since and time.time() < end:
+                    while store.version() <= since and time.time() < end:
                         BUMP.wait(timeout=max(0.2, end - time.time()))
-                    if DB["version"] <= since:
-                        return self._json(200, {"version": DB["version"],
+                    if store.version() <= since:
+                        return self._json(200, {"version": store.version(),
                                                 "unchanged": True})
             with LOCK:
                 return self._json(200, state_for(u))
@@ -668,28 +593,24 @@ class H(BaseHTTPRequestHandler):
                     return self._json(403, {"error": msg})
                 staged.append((op, path, clean))
 
+            v = store.version()
             for op, path, data in staged:
                 kind, key = path.split("/", 1)
                 if kind == "config":
                     if op == "delete":
-                        DB["config"].pop(key, None)
+                        v = store.config_delete(key)
                     elif op == "set":
-                        DB["config"][key] = data
+                        v = store.config_set(key, data)
                     else:
-                        DB["config"].setdefault(key, {}).update(data or {})
+                        v = store.config_update(key, data or {})
                 else:
                     if op == "delete":
-                        DB["tasks"].pop(key, None)
+                        v = store.task_delete(key)
                     elif op == "set":
-                        DB["tasks"][key] = data or {}
+                        v = store.task_set(key, data or {}, u.get("name", ""))
                     else:
-                        cur = DB["tasks"].setdefault(key, {})
-                        for k, v in (data or {}).items():
-                            if isinstance(v, dict) and v.get("__delete__"):
-                                cur.pop(k, None)
-                            else:
-                                cur[k] = v
-            v = bump_and_save()
+                        v = store.task_update(key, data or {}, u.get("name", ""))
+        notify()
         return self._json(200, {"ok": True, "version": v})
 
 
@@ -699,8 +620,8 @@ def main():
         port = int(sys.argv[1])
     srv = ThreadingHTTPServer(("0.0.0.0", port), H)
     srv.daemon_threads = True
-    sys.stderr.write("دفتر کارها روی پورت %d بالا آمد.\n" % port)
-    for u in US.get("users", []):
+    sys.stderr.write("دفتر کارها (SQLite) روی پورت %d بالا آمد.\n" % port)
+    for u in store.list_users():
         sys.stderr.write("  %-12s %-7s %s  →  /?k=%s\n"
                          % (u.get("name", ""), u.get("role", ""),
                             "رمز دارد" if has_pw(u) else "بی‌رمز", u.get("token", "")))

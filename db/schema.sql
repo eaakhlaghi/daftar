@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS meta (
   v TEXT
 );
 
+-- تنظیمات اپ به‌صورت سند (categories/people/access …) — round-trip بدون اتلاف
+-- برای API فعلی (config/*). جدول‌های نرمالِ option/org_member برای گام ۳‌اند.
+CREATE TABLE IF NOT EXISTS config (
+  k TEXT PRIMARY KEY,   -- 'categories' | 'people' | 'access' | ...
+  v TEXT                -- مقدار JSON
+);
+
 -- ---------------------------------------------------------------------
 -- ۱) ستون فقرات مشترک هر رکورد
 -- ---------------------------------------------------------------------
@@ -49,8 +56,23 @@ CREATE TABLE IF NOT EXISTS task (
   due         TEXT,                 -- مهلت (تاریخ شمسی)
   rank        INTEGER,              -- اولویت روزانه
   rank_date   TEXT,                 -- تاریخ ثبت اولویت روزانه (فقط اگر امروز باشد معتبر)
+  num         INTEGER,              -- شمارهٔ ردیفی کار (نمایش فهرست)
+  project     TEXT,                 -- پروژه/کلیدواژه به‌صورت متن (گام ۴: اتصال به نوع keyword)
   est_minutes INTEGER,              -- مدت پیش‌بینی‌شده (دقیقه)
-  repeat_json TEXT,                 -- پیکربندی تکرار
+  -- تکرار (ساختاریافته؛ هر فیلد فرانت‌اند خانهٔ خودش):
+  repeat       TEXT,                -- پیش‌تنظیم تکرار (رشتهٔ f-repeat)
+  repeat_json  TEXT,                -- (قدیمی) پیکربندی خام تکرار؛ حفظ‌شده
+  repeat_every INTEGER,             -- هر چند واحد
+  repeat_unit  TEXT,                -- day | week | month ...
+  repeat_days  TEXT,                -- آرایهٔ روزهای هفته به‌صورت JSON
+  repeat_end   TEXT,                -- never | count | until
+  repeat_count INTEGER,             -- تعداد تکرار
+  repeat_left  INTEGER,             -- باقی‌ماندهٔ تکرار (ممکن است NULL)
+  repeat_until TEXT,                -- تاریخ پایان تکرار
+  -- یادآور تک‌مقداریِ قدیمی (آرایهٔ reminders در جدول reminder است):
+  remind_lead  TEXT,               -- چند روز قبل از مهلت
+  remind_at    TEXT,               -- تاریخ معیّن یادآوری
+  created_raw  TEXT,               -- رشتهٔ دقیق createdAt سمت کلاینت (ISO)
   parent_id   TEXT REFERENCES task(id),  -- تسک بالاسری (زیرتسک)
   returned        INTEGER DEFAULT 0, -- کار برگشت‌خورده به ارجاع‌دهنده
   seen_by_assigner INTEGER DEFAULT 1,-- آیا ارجاع‌دهنده کارِ برگشتی را دیده؟ (۰=هنوز ندیده → ارجاع‌شونده قفلِ وضعیت است)
@@ -110,9 +132,11 @@ CREATE TABLE IF NOT EXISTS reminder (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   record_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
   kind      TEXT,     -- 'date' | 'lead'  (تاریخ معین یا چند روز قبل از مهلت)
-  at_value  TEXT,     -- تاریخ یا تعداد روز
-  clock     TEXT      -- ساعت مثل 09:30
+  at_value  TEXT,     -- تاریخ (kind='date') یا تعداد روز (kind='lead')
+  clock     TEXT,     -- ساعت مثل 09:30
+  ord       INTEGER DEFAULT 0  -- ترتیب در آرایهٔ reminders
 );
+CREATE INDEX IF NOT EXISTS ix_reminder_record ON reminder(record_id);
 
 -- تایمر/زمان (کلاکیفای سبک) — هر شخص تایمر خودش؛ هر لحظه فقط یک تایمر روشن برای هر شخص
 CREATE TABLE IF NOT EXISTS time_entry (

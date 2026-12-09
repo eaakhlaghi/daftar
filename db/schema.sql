@@ -1,0 +1,235 @@
+-- =====================================================================
+-- دفتر کارها / سامانهٔ یکپارچه — اسکیمای پایهٔ SQLite
+-- طراحی: هستهٔ «رکورد نوع‌دار» (typed record) + موتورهای مشترک.
+-- هر موجودیت DB_Map (کار، کلیدواژه، شخص، نامه، جلسه، فاکتور، کالا ...)
+-- در این هسته «یک نوع رکورد» است، نه یک برنامهٔ جدا.
+-- فقط SQLite استاندارد پایتون؛ هیچ پکیجی لازم نیست.
+-- =====================================================================
+
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+-- نسخهٔ اسکیما (برای مهاجرت‌های بعدی)
+CREATE TABLE IF NOT EXISTS meta (
+  k TEXT PRIMARY KEY,
+  v TEXT
+);
+
+-- ---------------------------------------------------------------------
+-- ۱) ستون فقرات مشترک هر رکورد
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS record (
+  id          TEXT PRIMARY KEY,            -- کد یکتا (۸ رقمی YYSSNNNN) یا شناسهٔ داخلی
+  type        TEXT NOT NULL,               -- 'task' | 'keyword' | 'person' | 'letter' ...
+  keyword_id  TEXT REFERENCES record(id),  -- پروژه/کلیدواژه
+  title       TEXT NOT NULL DEFAULT '',
+  stage       TEXT,                         -- مرحلهٔ فعلی (از option: <type>.stage)
+  created_by  TEXT,
+  created_at  INTEGER,
+  updated_by  TEXT,
+  updated_at  INTEGER,
+  active      INTEGER NOT NULL DEFAULT 1    -- حذف منطقی (soft delete)
+);
+CREATE INDEX IF NOT EXISTS ix_record_type    ON record(type, active);
+CREATE INDEX IF NOT EXISTS ix_record_keyword ON record(keyword_id);
+
+-- ---------------------------------------------------------------------
+-- ۲) نوع «کار» (task)  — ۱:۱ با record که type='task'
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS task (
+  id          TEXT PRIMARY KEY REFERENCES record(id) ON DELETE CASCADE,
+  area        TEXT,                 -- حوزه
+  sub         TEXT,                 -- زیردسته
+  assigner    TEXT,                 -- ارجاع‌دهنده (کد شخص)
+  assignee    TEXT,                 -- ارجاع‌شونده (یک نفر، کد شخص)
+  priority    TEXT,                 -- option: task.priority
+  size        TEXT,                 -- option: task.size
+  pct         INTEGER DEFAULT 0,    -- درصد پیشرفت
+  progress    TEXT,                 -- option: task.progress (نشده/در جریان/منتظر دیگران/...)
+  due         TEXT,                 -- مهلت (تاریخ شمسی)
+  rank        INTEGER,              -- اولویت روزانه
+  rank_date   TEXT,                 -- تاریخ ثبت اولویت روزانه (فقط اگر امروز باشد معتبر)
+  est_minutes INTEGER,              -- مدت پیش‌بینی‌شده (دقیقه)
+  repeat_json TEXT,                 -- پیکربندی تکرار
+  parent_id   TEXT REFERENCES task(id),  -- تسک بالاسری (زیرتسک)
+  returned        INTEGER DEFAULT 0, -- کار برگشت‌خورده به ارجاع‌دهنده
+  seen_by_assigner INTEGER DEFAULT 1,-- آیا ارجاع‌دهنده کارِ برگشتی را دیده؟ (۰=هنوز ندیده → ارجاع‌شونده قفلِ وضعیت است)
+  done_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_task_assignee ON task(assignee);
+CREATE INDEX IF NOT EXISTS ix_task_assigner ON task(assigner);
+
+-- ---------------------------------------------------------------------
+-- ۳) جدول‌های فرزند مشترک (برای همهٔ نوع‌ها، با کلید record_id)
+-- ---------------------------------------------------------------------
+
+-- همکاران (چندمقداری) — همکار فقط یادداشت/پیوست/تایمر خودش
+CREATE TABLE IF NOT EXISTS collaborator (
+  record_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  person    TEXT NOT NULL,
+  PRIMARY KEY (record_id, person)
+);
+
+-- برچسب‌ها (لیبل) — تعریف در option (set_key='label')، اتصال اینجا
+CREATE TABLE IF NOT EXISTS label_link (
+  record_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  option_id INTEGER NOT NULL,
+  PRIMARY KEY (record_id, option_id)
+);
+
+-- نظرات (چندتایی، با نویسنده) — جایگزین فیلد تکیِ note؛ هر کس فقط مال خودش را ویرایش می‌کند
+CREATE TABLE IF NOT EXISTS comment (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id  TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  author     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at INTEGER,
+  edited_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_comment_record ON comment(record_id);
+
+-- پیوست‌ها (مرحلهٔ اول فقط ثبتِ مسیر؛ doc_id اگر پیوست یک سند ثبت‌شده باشد)
+CREATE TABLE IF NOT EXISTS attachment (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id  TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  author     TEXT NOT NULL,
+  title      TEXT,
+  path       TEXT,          -- مسیر فایل روی /mnt/raid/Comp یا محل بایگانی فیزیکی
+  doc_id     TEXT,          -- کد سند ثبت‌شده (اختیاری)
+  created_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_attachment_record ON attachment(record_id);
+
+-- یادآورها (چندتایی، هرکدام با ساعت)
+CREATE TABLE IF NOT EXISTS reminder (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  kind      TEXT,     -- 'date' | 'lead'  (تاریخ معین یا چند روز قبل از مهلت)
+  at_value  TEXT,     -- تاریخ یا تعداد روز
+  clock     TEXT      -- ساعت مثل 09:30
+);
+
+-- تایمر/زمان (کلاکیفای سبک) — هر شخص تایمر خودش؛ هر لحظه فقط یک تایمر روشن برای هر شخص
+CREATE TABLE IF NOT EXISTS time_entry (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id  TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  person     TEXT NOT NULL,
+  started_at INTEGER,
+  stopped_at INTEGER,       -- NULL یعنی در حال اجرا
+  seconds    INTEGER,       -- پس از استاپ محاسبه می‌شود (قابل ویرایش دستی)
+  note       TEXT,
+  edited_by  TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_time_record ON time_entry(record_id);
+CREATE INDEX IF NOT EXISTS ix_time_person ON time_entry(person);
+
+-- روابط رکورد-به-رکورد (پیرو، سند مربوطه، وابستگی ...)
+CREATE TABLE IF NOT EXISTS relation (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  to_id   TEXT NOT NULL,
+  kind    TEXT            -- 'follows' | 'related_doc' | 'depends_on' ...
+);
+
+-- ---------------------------------------------------------------------
+-- ۴) لاگ تغییرات و گردش‌کار (audit) — که/کِی/از→به
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS audit (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT,
+  actor     TEXT,
+  action    TEXT,      -- 'create'|'edit'|'transition'|'assign'|'return'|'close'|'comment'|'attach'|'time'
+  field     TEXT,
+  from_val  TEXT,
+  to_val    TEXT,
+  at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_audit_record ON audit(record_id);
+
+-- ---------------------------------------------------------------------
+-- ۵) enum/لوک‌آپِ قابل‌ویرایش (مرحله، پیشرفت، اولویت، حجم، برچسب ...)
+--    مقادیر دیگر در کد هاردکد نیستند؛ از همین‌جا خوانده و در تنظیمات ویرایش می‌شوند.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS option_set (
+  key   TEXT PRIMARY KEY,   -- 'task.stage' | 'task.progress' | 'task.priority' | 'task.size' | 'label'
+  title TEXT
+);
+CREATE TABLE IF NOT EXISTS option (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  set_key TEXT NOT NULL REFERENCES option_set(key) ON DELETE CASCADE,
+  value   TEXT NOT NULL,     -- مقدار ذخیره‌شده روی رکورد
+  label   TEXT,              -- نمایش
+  color   TEXT,              -- رنگ (برای برچسب/اولویت)
+  ord     INTEGER DEFAULT 0,
+  active  INTEGER DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS ix_option_set ON option(set_key, active);
+
+-- ---------------------------------------------------------------------
+-- ۶) فیلدهای سفارشی per-type/پروژه (ایدهٔ ورکت: بودجه، شماره سفارش ...)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS field_def (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  type       TEXT,       -- نوع رکورد که این فیلد برایش تعریف شده
+  key        TEXT,
+  title      TEXT,
+  datatype   TEXT,       -- 'text'|'number'|'date'|'option'|'person'
+  option_set TEXT,       -- اگر datatype='option'
+  ord        INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS field_value (
+  record_id TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  field_id  INTEGER NOT NULL REFERENCES field_def(id) ON DELETE CASCADE,
+  value     TEXT,
+  PRIMARY KEY (record_id, field_id)
+);
+
+-- ---------------------------------------------------------------------
+-- ۷) نوع «کلیدواژه/پروژه» (keyword) — فرمت سه‌بخشی EAA
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS keyword (
+  id            TEXT PRIMARY KEY REFERENCES record(id) ON DELETE CASCADE,
+  fa            TEXT UNIQUE,   -- کلیدواژهٔ فارسی (کلید یکتا) مثل «شریف-نانوپروفایلومتر-یک»
+  en            TEXT,          -- کد انگلیسی مثل MB-Catalog-2
+  owner_subject TEXT,          -- بخش ۱: زمینه/صاحب موضوع
+  topic         TEXT,          -- بخش ۲: موضوع
+  repeat_no     TEXT,          -- بخش ۳: شمارهٔ تکرار («صفر» = مستمر)
+  internal      INTEGER,       -- داخلی(1)/خارجی(0)
+  status        TEXT,          -- بسته‌شده | در حال اجرا | مستمر
+  sales_tag     TEXT,          -- فاکتور | قرارداد | هیچ‌کدام
+  defined_at    TEXT,
+  ended_at      TEXT,
+  note          TEXT
+);
+
+-- ---------------------------------------------------------------------
+-- ۸) هویت، نشست، دسترسی
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_user (
+  name        TEXT PRIMARY KEY,
+  role        TEXT,          -- owner | manager | member | viewer
+  token       TEXT,          -- لینک شخصی (?k=)
+  pass        TEXT,          -- هش pbkdf2
+  person_code TEXT           -- اتصال به شخص (کد ۱۳) وقتی دفترچه ساخته شد
+);
+CREATE TABLE IF NOT EXISTS session (
+  sid     TEXT PRIMARY KEY,
+  name    TEXT,
+  created INTEGER
+);
+-- دسترسی per-person: فهرست‌ها به‌صورت JSON یا 'all'
+CREATE TABLE IF NOT EXISTS acl (
+  name       TEXT PRIMARY KEY,
+  role       TEXT,           -- manager | member | viewer
+  see_areas  TEXT,
+  see_people TEXT,
+  assign_to  TEXT
+);
+
+-- ---------------------------------------------------------------------
+-- یادداشت: مدل دسترسیِ per-role روی فیلدها در کد اعمال می‌شود (توسعهٔ may_write فعلی):
+--   ارجاع‌دهنده: همه؛ تأیید/بستن/ارجاع مجدد؛ دیدنِ کارِ برگشتی.
+--   ارجاع‌شونده: مرحله (جز حالت returned & not seen)، درصد، تایمر خودش،
+--                یادداشت/پیوست خودش، اعلام انجام/برگرداندن.
+--   همکار: یادداشت/پیوست/تایمر خودش — بدون تغییر وضعیت یا فیلدهای کار.
+-- =====================================================================

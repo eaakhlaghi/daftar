@@ -2,3 +2,7 @@ users.json
 sessions.json
 __pycache__/
 *.pyc
+daftar.db
+daftar.db.bak
+*.db-wal
+*.db-shm

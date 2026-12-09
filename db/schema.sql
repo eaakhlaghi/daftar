@@ -54,8 +54,13 @@ CREATE TABLE IF NOT EXISTS task (
   parent_id   TEXT REFERENCES task(id),  -- تسک بالاسری (زیرتسک)
   returned        INTEGER DEFAULT 0, -- کار برگشت‌خورده به ارجاع‌دهنده
   seen_by_assigner INTEGER DEFAULT 1,-- آیا ارجاع‌دهنده کارِ برگشتی را دیده؟ (۰=هنوز ندیده → ارجاع‌شونده قفلِ وضعیت است)
+  creator     TEXT,                 -- تعریف‌کنندهٔ نهاییِ کار (رأس زنجیرهٔ بسته‌شدن)
+  is_private  INTEGER DEFAULT 0,    -- کار شخصیِ «خودم» با تیکِ خصوصی: فقط سازنده (و مالک)
   done_at     TEXT
 );
+-- دست‌به‌دست: assignee = دارندهٔ فعلی. هر تعویض دارنده یک ردیف در audit (action='assign', from→to).
+-- یادداشت/زمانِ هر دارنده در comment/time_entry با author/person خودش می‌ماند.
+-- بسته‌شدن: فقط اگر همهٔ زیرتسک‌ها (parent_id) بسته باشند؛ سپس زنجیرهٔ رو به بالا تا creator.
 CREATE INDEX IF NOT EXISTS ix_task_assignee ON task(assignee);
 CREATE INDEX IF NOT EXISTS ix_task_assigner ON task(assigner);
 
@@ -217,19 +222,24 @@ CREATE TABLE IF NOT EXISTS session (
   name    TEXT,
   created INTEGER
 );
--- دسترسی per-person: فهرست‌ها به‌صورت JSON یا 'all'
-CREATE TABLE IF NOT EXISTS acl (
-  name       TEXT PRIMARY KEY,
-  role       TEXT,           -- manager | member | viewer
-  see_areas  TEXT,
-  see_people TEXT,
-  assign_to  TEXT
+-- سلسله‌مراتب سازمانیِ per-area (جایگزین ACL تخت):
+-- هر شخص در هر حوزه یک مدیرِ مستقیم و یک نقش دارد. دیدِ هر کس =
+-- کارهای خودش + کارهای زیردستانش (درختی در همان حوزه) + کارهای «خودم» که خودش ساخته.
+CREATE TABLE IF NOT EXISTS org_member (
+  area    TEXT NOT NULL,
+  person  TEXT NOT NULL,
+  manager TEXT,            -- مدیرِ مستقیمِ این شخص در این حوزه (NULL = رأس حوزه)
+  role    TEXT,            -- manager | member | viewer (در این حوزه)
+  PRIMARY KEY (area, person)
 );
+CREATE INDEX IF NOT EXISTS ix_org_manager ON org_member(area, manager);
 
 -- ---------------------------------------------------------------------
--- یادداشت: مدل دسترسیِ per-role روی فیلدها در کد اعمال می‌شود (توسعهٔ may_write فعلی):
---   ارجاع‌دهنده: همه؛ تأیید/بستن/ارجاع مجدد؛ دیدنِ کارِ برگشتی.
---   ارجاع‌شونده: مرحله (جز حالت returned & not seen)، درصد، تایمر خودش،
---                یادداشت/پیوست خودش، اعلام انجام/برگرداندن.
---   همکار: یادداشت/پیوست/تایمر خودش — بدون تغییر وضعیت یا فیلدهای کار.
+-- مدل دسترسی (در کد اعمال می‌شود):
+-- دیدن: خودش + زیردستانِ درختیِ همان حوزه + «خودم»های خودش. عضو حوزه ≠ دیدِ کل حوزه.
+--   کار «خودم» (assignee=خودم): سازنده + مدیر مستقیمش در آن حوزه؛ با is_private=1 فقط سازنده (و مالک).
+-- ویرایش فیلدها: فقط دارندهٔ فعلی (assignee)، آن‌هم بخش‌های مربوط به خودش.
+-- مدیرِ بالادست: کارِ زیردست را می‌بیند، می‌تواند ارجاع‌شونده را عوض کند و کار را ببندد،
+--   ولی عنوان/مهلت/اولویت و فیلدها را تغییر نمی‌دهد.
+-- همکار: فقط یادداشت/پیوست/تایمرِ خودش؛ بیرون از زنجیرهٔ دست‌به‌دست.
 -- =====================================================================

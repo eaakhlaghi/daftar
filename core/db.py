@@ -22,6 +22,7 @@ import time
 import sqlite3
 import threading
 import datetime
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -561,78 +562,177 @@ class Store:
         except Exception:
             return None
 
-    # ---------------------------------------------------------------- سلسله‌مراتب (org_member)
-    def list_org(self):
-        """فهرست عضویت‌های سازمانی: [{area,person,manager,role}, ...]."""
+    # ---------------------------------------------------------------- چارت سازمانی (unit / unit_member)
+    def list_units(self):
+        """همهٔ واحدها: [{id,area,parent_id,name,ord}, ...] مرتب."""
         with self.lock:
             return [dict(r) for r in self.con.execute(
-                "SELECT area,person,manager,role FROM org_member "
-                "ORDER BY area, person").fetchall()]
+                "SELECT id,area,parent_id,name,ord FROM unit "
+                "ORDER BY area, ord, name").fetchall()]
 
-    def direct_manager(self, area, person):
+    def list_unit_members(self):
+        """همهٔ عضویت‌ها: [{unit_id,person,role}, ...]."""
+        with self.lock:
+            return [dict(r) for r in self.con.execute(
+                "SELECT unit_id,person,role FROM unit_member "
+                "ORDER BY unit_id, person").fetchall()]
+
+    def _unit_children_map(self):
+        """نگاشتِ parent_id → [child_id, ...] برای پیمایشِ درخت."""
+        kids = {}
+        for r in self.con.execute("SELECT id,parent_id FROM unit").fetchall():
+            kids.setdefault(r["parent_id"], []).append(r["id"])
+        return kids
+
+    def _descendants(self, unit_id, kids=None):
+        """مجموعهٔ شناسهٔ واحد + همهٔ زیرواحدهایش (شاملِ خودش)."""
+        if kids is None:
+            kids = self._unit_children_map()
+        out, stack = set(), [unit_id]
+        while stack:
+            u = stack.pop()
+            if u in out:
+                continue
+            out.add(u)
+            stack.extend(kids.get(u, []))
+        return out
+
+    def unit_by_name(self, area, name):
+        """شناسهٔ واحدِ هم‌نام در این حوزه (اولین تطبیق) یا None."""
+        if not area or not name:
+            return None
         with self.lock:
             r = self.con.execute(
-                "SELECT manager FROM org_member WHERE area=? AND person=?",
-                (area, person)).fetchone()
-            return (r["manager"] if r else None) or None
+                "SELECT id FROM unit WHERE area=? AND name=? ORDER BY ord LIMIT 1",
+                (area, name)).fetchone()
+            return r["id"] if r else None
 
-    def is_ancestor(self, area, ancestor, person):
-        """آیا ancestor بالادستِ (مدیرِ درختیِ) person در این حوزه است؟ (اکیداً بالاتر)"""
-        if not area or not ancestor or not person or ancestor == person:
-            return False
+    def role_units(self, person, roles):
+        """مجموعهٔ شناسهٔ واحدهایی که person در آن‌ها یکی از roles را دارد،
+        به‌علاوهٔ همهٔ زیرواحدهای آن‌ها (دیدِ تودرتو)."""
+        roles = tuple(roles)
+        if not person or not roles:
+            return set()
         with self.lock:
-            cur, seen = person, set()
-            while cur and cur not in seen:
-                seen.add(cur)
-                r = self.con.execute(
-                    "SELECT manager FROM org_member WHERE area=? AND person=?",
-                    (area, cur)).fetchone()
-                mgr = (r["manager"] if r else None) or None
-                if mgr == ancestor:
-                    return True
-                cur = mgr
-            return False
+            q = ("SELECT unit_id FROM unit_member WHERE person=? AND role IN (%s)"
+                 % ",".join("?" * len(roles)))
+            direct = [r["unit_id"] for r in self.con.execute(q, (person,) + roles).fetchall()]
+            kids = self._unit_children_map()
+            out = set()
+            for uid in direct:
+                out |= self._descendants(uid, kids)
+            return out
 
-    def manages_anywhere(self, manager, person):
-        """آیا manager در هر حوزه‌ای بالادستِ person است؟"""
+    def person_units(self, person):
+        """مجموعهٔ شناسهٔ واحدهایی که person در آن‌ها عضو است (هر نقشی)."""
+        if not person:
+            return set()
         with self.lock:
-            areas = [r["area"] for r in self.con.execute(
-                "SELECT DISTINCT area FROM org_member").fetchall()]
-        return any(self.is_ancestor(a, manager, person) for a in areas)
+            return {r["unit_id"] for r in self.con.execute(
+                "SELECT unit_id FROM unit_member WHERE person=?", (person,)).fetchall()}
 
     def is_manager(self, person):
-        """آیا این شخص در هیچ حوزه‌ای زیردستی دارد؟ (نقش سراسریِ مشتق برای رابط)"""
+        """نقشِ سراسریِ مشتق برای رابط: آیا در هیچ واحدی «مدیر» است؟"""
         with self.lock:
             r = self.con.execute(
-                "SELECT 1 FROM org_member WHERE manager=? LIMIT 1",
+                "SELECT 1 FROM unit_member WHERE person=? AND role='manager' LIMIT 1",
                 (person,)).fetchone()
             return r is not None
 
-    def org_write(self, op, data):
-        """ویرایش سلسله‌مراتب. op ∈ set|remove. خروجی: نسخهٔ تازه."""
+    def unit_write(self, op, data):
+        """ویرایشِ ساختارِ چارت. op ∈ add|rename|move|delete|reorder."""
         data = data or {}
-        area = str(data.get("area") or "")
+        with self.lock:
+            if op == "add":
+                name = str(data.get("name") or "").strip()
+                parent_id = data.get("parent_id") or None
+                if not name:
+                    raise ValueError("name لازم است")
+                if parent_id:
+                    pr = self.con.execute(
+                        "SELECT area FROM unit WHERE id=?", (parent_id,)).fetchone()
+                    if not pr:
+                        raise ValueError("واحدِ والد یافت نشد")
+                    area = pr["area"]        # فرزند همان حوزهٔ والد
+                else:
+                    area = str(data.get("area") or "")
+                    if not area:
+                        raise ValueError("area لازم است")
+                nid = "u" + uuid.uuid4().hex[:12]
+                mx = self.con.execute(
+                    "SELECT COALESCE(MAX(ord),0)+1 AS n FROM unit "
+                    "WHERE area=? AND IFNULL(parent_id,'')=IFNULL(?,'')",
+                    (area, parent_id)).fetchone()["n"]
+                self.con.execute(
+                    "INSERT INTO unit(id,area,parent_id,name,ord) VALUES(?,?,?,?,?)",
+                    (nid, area, parent_id, name, mx))
+            elif op == "rename":
+                uid = str(data.get("id") or "")
+                name = str(data.get("name") or "").strip()
+                if not uid or not name:
+                    raise ValueError("id و name لازم است")
+                self.con.execute("UPDATE unit SET name=? WHERE id=?", (name, uid))
+            elif op == "move":
+                uid = str(data.get("id") or "")
+                parent_id = data.get("parent_id") or None
+                if not uid:
+                    raise ValueError("id لازم است")
+                if parent_id:
+                    if parent_id == uid or parent_id in self._descendants(uid):
+                        raise ValueError("این جابه‌جایی حلقه می‌سازد")
+                    pr = self.con.execute(
+                        "SELECT area FROM unit WHERE id=?", (parent_id,)).fetchone()
+                    if not pr:
+                        raise ValueError("واحدِ والد یافت نشد")
+                    self.con.execute(
+                        "UPDATE unit SET parent_id=?, area=? WHERE id=?",
+                        (parent_id, pr["area"], uid))
+                else:
+                    self.con.execute(
+                        "UPDATE unit SET parent_id=NULL WHERE id=?", (uid,))
+            elif op == "delete":
+                uid = str(data.get("id") or "")
+                if not uid:
+                    raise ValueError("id لازم است")
+                row = self.con.execute(
+                    "SELECT parent_id FROM unit WHERE id=?", (uid,)).fetchone()
+                if row:
+                    # فرزندان به والدِ این واحد منتقل می‌شوند (نه حذفِ زنجیره‌ای)
+                    self.con.execute(
+                        "UPDATE unit SET parent_id=? WHERE parent_id=?",
+                        (row["parent_id"], uid))
+                    self.con.execute("DELETE FROM unit WHERE id=?", (uid,))
+            elif op == "reorder":
+                ids = data.get("ids") or []
+                for i, uid in enumerate(ids):
+                    self.con.execute("UPDATE unit SET ord=? WHERE id=?", (i, uid))
+            else:
+                raise ValueError("op چارت نامعتبر: %s" % op)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def umember_write(self, op, data):
+        """ویرایشِ عضویتِ واحد. op ∈ set|remove."""
+        data = data or {}
+        uid = str(data.get("unit_id") or "")
         person = str(data.get("person") or "")
-        if not area or not person:
-            raise ValueError("area و person لازم است")
+        if not uid or not person:
+            raise ValueError("unit_id و person لازم است")
         with self.lock:
             if op == "set":
-                manager = data.get("manager")
-                manager = str(manager) if manager else None
-                if manager == person:
-                    raise ValueError("یک نفر نمی‌تواند مدیرِ خودش باشد")
-                # جلوگیری از حلقه: manager نباید زیردستِ person باشد
-                if manager and self.is_ancestor(area, person, manager):
-                    raise ValueError("این انتخاب حلقه می‌سازد")
                 role = data.get("role") or "member"
+                if role not in ("manager", "member", "viewer"):
+                    raise ValueError("نقش نامعتبر: %s" % role)
                 self.con.execute(
-                    "INSERT OR REPLACE INTO org_member(area,person,manager,role) "
-                    "VALUES(?,?,?,?)", (area, person, manager, role))
+                    "INSERT OR REPLACE INTO unit_member(unit_id,person,role) "
+                    "VALUES(?,?,?)", (uid, person, role))
             elif op == "remove":
                 self.con.execute(
-                    "DELETE FROM org_member WHERE area=? AND person=?", (area, person))
+                    "DELETE FROM unit_member WHERE unit_id=? AND person=?",
+                    (uid, person))
             else:
-                raise ValueError("op سلسله‌مراتب نامعتبر: %s" % op)
+                raise ValueError("op عضویت نامعتبر: %s" % op)
             v = self._bump()
             self.con.commit()
             return v

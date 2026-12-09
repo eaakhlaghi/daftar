@@ -352,3 +352,17 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 .toolrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
 #addzone .addbar{margin-bottom:8px}
 .pclose{opacity:.85}
+
+/* خروج در گوشهٔ بالای صفحه (RTL: گوشهٔ چپ) */
+.top{position:relative}
+.toplogout{position:absolute;top:0;left:0;font-size:12px;text-decoration:none;
+  padding:4px 10px;border:1px solid var(--line,#cdd5de);border-radius:999px;
+  background:var(--card,#fff);color:var(--ink,#16202a);opacity:.85}
+.toplogout:hover{opacity:1}
+/* چارت سازمانی: درختِ واحدها */
+.unit-node{margin:4px 0}
+.unit-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.unit-kids{margin-inline-start:18px;border-inline-start:2px solid var(--line,#e2e8f0);padding-inline-start:10px}
+.unit-members{margin-inline-start:18px;margin-top:2px}
+.umrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:2px 0}
+.uname{font-weight:600}

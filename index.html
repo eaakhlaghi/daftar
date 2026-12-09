@@ -13,6 +13,7 @@
 <div class="wrap">
 
 <header class="top">
+  <a href="logout" id="top-logout" class="toplogout" title="خروج از حساب">خروج ⎋</a>
   <div>
     <h1>دفتر کارهای احسان</h1>
     <p class="sub">کار، اولویت، مهلت شمسی، شخص مربوط، پیشرفت، یادآور و تکرار — هر صبح در بریفینگ خوانده می‌شود.</p>
@@ -37,7 +38,7 @@
       <div class="row">
         <div class="grow"><input type="text" id="f-title" placeholder="کار تازه…" autocomplete="off" aria-label="عنوان کار"></div>
         <select id="f-area" class="w150" aria-label="حوزه"></select>
-        <select id="f-sub" class="w150" aria-label="زیردسته"></select>
+        <select id="f-sub" class="w150" aria-label="واحد"></select>
       </div>
       <div class="row">
         <select id="f-prio" class="w120" aria-label="اولویت">
@@ -52,7 +53,7 @@
           <option value="زیاد">حجم زیاد</option>
           <option value="خیلی زیاد">حجم خیلی زیاد</option>
         </select>
-        <div class="w150"><input type="text" id="f-person" list="people-list" placeholder="شخص مربوط" autocomplete="off" aria-label="شخص مربوط"></div>
+        <div class="w150"><input type="text" id="f-person" list="people-list" placeholder="ارجاع‌شونده" autocomplete="off" aria-label="ارجاع‌شونده"></div>
         <div class="w150"><input type="text" id="f-project" list="project-list" placeholder="پروژه" autocomplete="off" aria-label="پروژه"></div>
         <div class="w150" id="f-due-slot"></div>
         <select id="f-remind" class="w150" aria-label="یادآور"></select>
@@ -114,7 +115,7 @@
 </div>
 <div class="tabstrip" id="substrip" hidden>
   <button type="button" class="navbtn" id="sub-prev" aria-label="قبلی">‹</button>
-  <div class="tabs subs-strip" id="subtabs" role="tablist" aria-label="زیردسته‌ها"></div>
+  <div class="tabs subs-strip" id="subtabs" role="tablist" aria-label="واحد‌ها"></div>
   <button type="button" class="navbtn" id="sub-next" aria-label="بعدی">›</button>
 </div>
 
@@ -176,9 +177,9 @@
     <h3 class="sect">سه نمای نمایش</h3>
     <p>در ردیف «صفحه» سه دکمه هست و هر سه یک داده را نشان می‌دهند، فقط به شکل‌های مختلف:</p>
     <ul class="hlp">
-      <li><b>تخته</b> — هر زیردسته یک ستون، مثل تخته‌های چسبانک. برای دیدن کلیت کار خوب است.
+      <li><b>تخته</b> — هر واحد یک ستون، مثل تخته‌های چسبانک. برای دیدن کلیت کار خوب است.
       پهنای هر ستون را می‌توانید با کشیدن خط جداکننده عوض کنید.</li>
-      <li><b>فهرست</b> — گروه‌بندی‌شده با عنوان حوزه و زیردسته.</li>
+      <li><b>فهرست</b> — گروه‌بندی‌شده با عنوان حوزه و واحد.</li>
       <li><b>سطری</b> — یک جدول، هر کار دقیقاً یک خط. برای مرتب‌کردن و مقایسه بهترین است؛
       روی عنوان هر ستون بزنید تا بر اساس آن مرتب شود و بار دوم برعکس.</li>
     </ul>
@@ -221,7 +222,7 @@
     <p class="owned">ستون «امروز» و کادر کوچک روی هر کارت، برای چیدن کارهای امروز است.
     عدد بنویسید، یا چیدمان را روی «اولویت روزانه» بگذارید و کارها را بکشید و رها کنید تا
     شماره‌ها خودشان بازنویسی شوند. در تخته، کشیدن داخل یک ستون ترتیب را عوض می‌کند و کشیدن
-    به ستون دیگر، زیردسته را. شمارهٔ روزهای قبل خاکستری و بی‌اثر می‌شود و دکمهٔ
+    به ستون دیگر، واحد را. شمارهٔ روزهای قبل خاکستری و بی‌اثر می‌شود و دکمهٔ
     «پاک‌کردن اولویت امروز» همه را صفر می‌کند.</p>
 
     <h3 class="sect owned">یادآور و تکرار — مخصوص مالک</h3>
@@ -256,7 +257,7 @@
   <div class="panel card">
     <div class="row">
       <span class="barlbl">چیدمان تخته بر اساس:</span>
-      <button type="button" class="chip" id="bg-sub" aria-pressed="true">زیردسته</button>
+      <button type="button" class="chip" id="bg-sub" aria-pressed="true">واحد</button>
       <button type="button" class="chip" id="bg-stage" aria-pressed="false">مرحله</button>
     </div>
     <div class="row" style="margin-top:10px">
@@ -274,18 +275,7 @@
       <div class="grow"><input type="text" id="f-newarea" placeholder="حوزه تازه…" autocomplete="off" aria-label="حوزه تازه"></div>
       <button type="submit">افزودن حوزه</button>
     </form>
-    <p class="sub" style="margin-top:10px">حذف یک زیردسته کارهایش را پاک نمی‌کند؛ آن کارها می‌مانند و زیر «بدون زیردسته» نشان داده می‌شوند.</p>
-
-    <h3 class="sect">اشخاص</h3>
-    <div class="subs" id="people"></div>
-    <form id="addperson" class="row" style="margin-top:8px">
-      <div class="grow"><input type="text" id="f-newperson" placeholder="شخص تازه…" autocomplete="off" aria-label="شخص تازه"></div>
-      <button type="submit">افزودن شخص</button>
-    </form>
-    <p class="sub" style="margin-top:10px">نامی که در نوار بالا تایپ کنید خودش به این فهرست اضافه می‌شود.
-    ضربدر، نام را از فهرست برمی‌دارد؛ نام‌هایی که ضربدر ندارند از خود کارها آمده‌اند و با پاک شدن آن کارها خودشان می‌روند.
-    تیک «کاربر» برای هر کس که بزنید، همان لحظه حساب و لینک شخصی می‌گیرد و پنجرهٔ دسترسی‌اش پایین ساخته می‌شود؛
-    با برداشتن تیک، لینکش بی‌اعتبار می‌شود و فقط یک نام می‌ماند.</p>
+    <p class="sub" style="margin-top:10px">حذف یک واحد کارهایش را پاک نمی‌کند؛ آن کارها می‌مانند و زیر «بدون واحد» نشان داده می‌شوند. واحدها و چارت سازمانی در پنل «🔐 سلسله‌مراتب» مدیریت می‌شوند.</p>
 
     <div class="row" style="margin-top:10px"><button type="button" class="pclose">بستن</button></div>
   </div>
@@ -293,8 +283,17 @@
 
 <div class="addbar" id="accesspanel" hidden>
   <div class="panel card">
-    <h3 class="sect">سلسله‌مراتبِ سازمانی</h3>
-    <p class="sub" style="margin:-4px 0 10px">دسترسیِ دیدن بر پایهٔ سلسله‌مراتب است: هر کس کارهای خودش و زیردستانِ درختی‌اش را در همان حوزه می‌بیند. برای هر حوزه، مدیرِ مستقیمِ هر شخص را انتخاب کنید.</p>
+    <h3 class="sect">اشخاص</h3>
+    <div class="subs" id="people"></div>
+    <form id="addperson" class="row" style="margin-top:8px">
+      <div class="grow"><input type="text" id="f-newperson" placeholder="شخص تازه…" autocomplete="off" aria-label="شخص تازه"></div>
+      <button type="submit">افزودن شخص</button>
+    </form>
+    <p class="sub" style="margin-top:10px">تیک «کاربر» کنار هر نام، همان لحظه حساب و لینک شخصی می‌سازد.
+    ضربدر، نام را از فهرست برمی‌دارد؛ نام‌هایی که ضربدر ندارند از خودِ کارها آمده‌اند.</p>
+
+    <h3 class="sect" style="margin-top:18px">چارت سازمانی</h3>
+    <p class="sub" style="margin:-4px 0 10px">دسترسیِ دیدن واحدمحور است: هر کار به واحدِ خود تعلق دارد. «مدیرِ» یک واحد همهٔ کارهای آن واحد و زیرواحدهایش را می‌بیند، «ناظر» فقط می‌خواند، «عضو» فقط کارهای خودش. برای هر حوزه، واحدها را بسازید/تودرتو کنید و افراد را با نقش‌شان تخصیص دهید. یک شخص می‌تواند در چند واحد باشد.</p>
     <div id="acl"></div>
     <div class="row" style="margin-top:10px"><button type="button" class="pclose">بستن</button></div>
   </div>

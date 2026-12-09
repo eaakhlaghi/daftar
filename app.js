@@ -266,7 +266,7 @@
   /* هفته از شنبه شروع می‌شود */
   var WDAYS = ["شنبه","یک‌شنبه","دوشنبه","سه‌شنبه","چهارشنبه","پنج‌شنبه","جمعه"];
   var WDAYS_SHORT = ["ش","ی","د","س","چ","پ","ج"];
-  var NO_SUB = "بدون زیردسته";
+  var NO_SUB = "بدون واحد";
 
   var DEFAULT_CATS = {areas:[
     {name:"دانشگاه", subs:["پژوهش","تدریس","اجرایی"]},
@@ -371,7 +371,7 @@
     if(sb && !isOwner()) sb.textContent =
       "کارهایی که به شما سپرده شده. درصد پیشرفت و وضعیت را همین‌جا به‌روز کنید؛ همان لحظه دیده می‌شود.";
   }
-  var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], org = [];
+  var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], units = [], umembers = [];
   var OPTIONS = {};
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
@@ -1012,13 +1012,13 @@
   function cellArea(t){
     return inlineCell(t, "area", {kind:"select", options:areaNames(),
       allowEmpty:true, emptyLabel:"بدون حوزه", placeholder:"بدون حوزه",
-      /* حوزه که عوض شود، زیردستهٔ قبلی بی‌معنا می‌شود */
+      /* حوزه که عوض شود، واحدٔ قبلی بی‌معنا می‌شود */
       patch:function(pt){ pt.sub = ""; return pt; }});
   }
   function cellSub(t){
     return inlineCell(t, "sub", {kind:"select",
       options:function(x){ return subsOfArea(x.area); },
-      allowEmpty:true, emptyLabel:"بدون زیردسته", placeholder:"بدون زیردسته"});
+      allowEmpty:true, emptyLabel:"بدون واحد", placeholder:"بدون واحد"});
   }
 
   var DRAG_ID = "";
@@ -1141,7 +1141,7 @@
                t.num ? ("#" + t.num) : ""].join(" ");
     return toLatinDigits(hay).toLowerCase().indexOf(q) >= 0;
   }
-  /* بدون در نظر گرفتن حوزه/زیردسته — برای شمارش روی تب‌ها */
+  /* بدون در نظر گرفتن حوزه/واحد — برای شمارش روی تب‌ها */
   function passesBase(t){
     if(filter.tab === "mine"
        && t.person !== ME.name
@@ -1184,11 +1184,11 @@
     ["prio","اولویت"],
     ["due","نزدیک‌ترین مهلت"],
     ["pct","کم‌ترین پیشرفت"],
-    ["person","شخص مربوط"],
+    ["person","ارجاع‌شونده"],
     ["project","پروژه"],
     ["num","شمارهٔ تسک"],
     ["area","حوزه"],
-    ["sub","زیردسته"],
+    ["sub","واحد"],
     ["status","وضعیت"],
     ["title","نام کار"],
     ["created","تازه‌ترین ثبت"]
@@ -1298,7 +1298,7 @@
     }
   }
 
-  /* ============ تب‌های حوزه و زیردسته ============ */
+  /* ============ تب‌های حوزه و واحد ============ */
 
   function makeTab(label, count, pressed, onClick){
     var b = document.createElement("button");
@@ -1340,7 +1340,7 @@
       strip.appendChild(tb);
     });
 
-    /* زیردسته‌ها: فقط وقتی یک حوزه انتخاب شده */
+    /* واحد‌ها: فقط وقتی یک حوزه انتخاب شده */
     var substrip = $("substrip"), subs = $("subtabs");
     subs.innerHTML = "";
     if(filter.area === "all" || VIEW === "board"){
@@ -1390,7 +1390,7 @@
 
   function renderPickers(){
     fillSelect($("f-area"), areaNames(), null);
-    fillSelect($("f-sub"), subsOf($("f-area").value), "— بدون زیردسته —");
+    fillSelect($("f-sub"), subsOf($("f-area").value), "— بدون واحد —");
     if(!$("f-remind").options.length) fillPairs($("f-remind"), LEADS, "");
     if(!$("f-repeat").options.length) fillPairs($("f-repeat"), REPEATS, "");
 
@@ -1596,10 +1596,10 @@
       }
     }
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
-    meta.appendChild(labelled("شخص", cellPerson(t)));
+    meta.appendChild(labelled("ارجاع‌شونده", cellPerson(t)));
     addRoleMeta(meta, t);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
-    meta.appendChild(labelled("زیردسته", cellSub(t)));
+    meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
 
     if(t.note){
@@ -1629,11 +1629,11 @@
 
   /* نمایش ارجاع‌دهنده و همکاران کنار «شخص» در نماها (خواندنی) */
   function addRoleMeta(meta, t){
-    if(t.assigner && t.assigner !== t.person)
+    if(t.assigner)
       meta.appendChild(labelled("ارجاع‌دهنده", document.createTextNode(t.assigner)));
     var cs = t.collaborators || [];
     if(cs.length)
-      meta.appendChild(labelled("همکاران", document.createTextNode(cs.join("، "))));
+      meta.appendChild(labelled("همکار", document.createTextNode(cs.join("، "))));
   }
 
   function field(labelText, el){
@@ -1663,10 +1663,10 @@
     var area = document.createElement("select");
     fillSelect(area, areaNames(), null, draft.area);
     var sub = document.createElement("select");
-    fillSelect(sub, subsOf(draft.area), "— بدون زیردسته —", draft.sub);
+    fillSelect(sub, subsOf(draft.area), "— بدون واحد —", draft.sub);
     area.addEventListener("change", function(){
       draft.area = area.value; draft.sub = "";
-      fillSelect(sub, subsOf(draft.area), "— بدون زیردسته —", "");
+      fillSelect(sub, subsOf(draft.area), "— بدون واحد —", "");
     });
     sub.addEventListener("change", function(){ draft.sub = sub.value; });
 
@@ -1961,7 +1961,7 @@
     form.appendChild(r1);
     var r2 = document.createElement("div"); r2.className="row";
     r2.appendChild(field("حوزه", area));
-    r2.appendChild(field("زیردسته", sub));
+    r2.appendChild(field("واحد", sub));
     form.appendChild(r2);
     var r3 = document.createElement("div"); r3.className="row";
     var proj = document.createElement("input");
@@ -1971,7 +1971,7 @@
     proj.addEventListener("input", function(){ draft.project = proj.value; });
 
     r3.appendChild(field("اولویت", prio));
-    r3.appendChild(field("شخص مربوط", person));
+    r3.appendChild(field("ارجاع‌شونده", person));
     r3.appendChild(field("پروژه", proj));
     r3.appendChild(field("مرحله", prog));
     form.appendChild(r3);
@@ -2052,7 +2052,7 @@
       return;
     }
 
-    /* با انتخاب یک حوزه، تیتر حوزه لازم نیست؛ گروه‌بندی بر اساس زیردسته */
+    /* با انتخاب یک حوزه، تیتر حوزه لازم نیست؛ گروه‌بندی بر اساس واحد */
     if(filter.area !== "all"){
       var bySub = {};
       shown.forEach(function(t){ var k=t.sub||NO_SUB; (bySub[k]=bySub[k]||[]).push(t); });
@@ -2110,7 +2110,7 @@
 
   /* ============ تخته (ترلویی) ============ */
 
-  /* ستون‌ها: در نمای «همه» حوزه‌ها، و داخل یک حوزه زیردسته‌های همان حوزه */
+  /* ستون‌ها: در نمای «همه» حوزه‌ها، و داخل یک حوزه واحد‌های همان حوزه */
   function boardColumns(shown){
     var cols = [], seen = {}, i;
     if(boardGroup === "stage"){
@@ -2222,10 +2222,10 @@
       if(r && remindDue(t)) meta.appendChild(badge("یادآور رسیده","warn"));
     }
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
-    meta.appendChild(labelled("شخص", cellPerson(t)));
+    meta.appendChild(labelled("ارجاع‌شونده", cellPerson(t)));
     addRoleMeta(meta, t);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
-    meta.appendChild(labelled("زیردسته", cellSub(t)));
+    meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
 
     if(t.note){
@@ -2424,8 +2424,8 @@
     {label:"پروژه",    sort:"project",  cls:"",    key:"proj",  w:140},
     {label:"اولویت",   sort:"prio",     cls:"",    key:"prio",  w:110},
     {label:"حوزه",     sort:"area",     cls:"",    key:"area",  w:140},
-    {label:"زیردسته",  sort:"sub",      cls:"",    key:"sub",   w:170},
-    {label:"شخص",      sort:"person",   cls:"",    key:"who",   w:120},
+    {label:"واحد",  sort:"sub",      cls:"",    key:"sub",   w:170},
+    {label:"ارجاع‌شونده", sort:"person",   cls:"",    key:"who",   w:120},
     {label:"مهلت",     sort:"due",      cls:"num", key:"due",   w:110},
     {label:"حجم",      sort:"load",     cls:"",    key:"size",  w:120},
     {label:"پیشرفت",   sort:"pct",      cls:"num", key:"pct",   w:130},
@@ -2839,16 +2839,28 @@
   var ROLES = [["manager","مدیر حوزه"],["member","عضو"],["viewer","ناظر"]];
   function isRole(r){ for(var i=0;i<ROLES.length;i++){ if(ROLES[i][0]===r) return true; } return false; }
 
-  var ORG_ROLES = [["manager","مدیر"],["member","عضو"]];
-  function orgEntry(area, person){
-    for(var i=0;i<org.length;i++){
-      if(org[i].area === area && org[i].person === person) return org[i];
-    }
-    return null;
+  var UNIT_ROLES = [["manager","مدیر"],["member","عضو"],["viewer","ناظر"]];
+  function unitsOfArea(area){
+    return units.filter(function(u){ return u.area === area; });
   }
-  function orgWrite(op, data){
+  function unitChildren(parentId, area){
+    return units.filter(function(u){
+      return u.area === area && (u.parent_id || null) === (parentId || null);
+    }).sort(function(a,b){ return (a.ord||0) - (b.ord||0); });
+  }
+  function membersOfUnit(uid){
+    return umembers.filter(function(m){ return m.unit_id === uid; });
+  }
+  function unitWrite(op, data){
     if(!guard()) return;
-    return db.batch([{op:op, path:"org/", data:data || {}}]).then(function(){
+    return db.batch([{op:op, path:"unit/", data:data || {}}]).then(function(){
+      note("");
+      if($("accesspanel") && !$("accesspanel").hidden) renderAcl();
+    }, onWriteError);
+  }
+  function umemberWrite(op, data){
+    if(!guard()) return;
+    return db.batch([{op:op, path:"umember/", data:data || {}}]).then(function(){
       note("");
       if($("accesspanel") && !$("accesspanel").hidden) renderAcl();
     }, onWriteError);
@@ -2895,6 +2907,101 @@
     return row;
   }
 
+  function unitMemberRow(uid){
+    var everyone = allPeople();
+    var wrap = document.createElement("div"); wrap.className = "unit-members";
+    membersOfUnit(uid).forEach(function(m){
+      var row = document.createElement("div"); row.className = "umrow";
+      var nm = document.createElement("span"); nm.className = "uname"; nm.textContent = m.person;
+      row.appendChild(nm);
+      var roleSel = document.createElement("select"); roleSel.className = "w120";
+      roleSel.setAttribute("aria-label", "نقشِ " + m.person);
+      UNIT_ROLES.forEach(function(rr){
+        var o = document.createElement("option"); o.value = rr[0]; o.textContent = rr[1];
+        roleSel.appendChild(o);
+      });
+      roleSel.value = m.role || "member";
+      roleSel.addEventListener("change", function(){
+        umemberWrite("set", {unit_id:uid, person:m.person, role:roleSel.value});
+      });
+      row.appendChild(roleSel);
+      var del = document.createElement("button");
+      del.type = "button"; del.className = "chip"; del.textContent = "✕";
+      del.title = "برداشتنِ " + m.person + " از این واحد";
+      del.addEventListener("click", function(){
+        umemberWrite("remove", {unit_id:uid, person:m.person});
+      });
+      row.appendChild(del);
+      wrap.appendChild(row);
+    });
+    // افزودن عضو
+    var add = document.createElement("div"); add.className = "umrow";
+    var sel = document.createElement("select"); sel.className = "w150";
+    sel.setAttribute("aria-label", "افزودن عضو به واحد");
+    var ph = document.createElement("option"); ph.value = ""; ph.textContent = "+ افزودن عضو…";
+    sel.appendChild(ph);
+    var have = membersOfUnit(uid).map(function(m){ return m.person; });
+    everyone.forEach(function(p){
+      if(have.indexOf(p) >= 0) return;
+      var o = document.createElement("option"); o.value = p; o.textContent = p;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", function(){
+      if(sel.value) umemberWrite("set", {unit_id:uid, person:sel.value, role:"member"});
+    });
+    add.appendChild(sel);
+    wrap.appendChild(add);
+    return wrap;
+  }
+
+  function unitNode(u, area){
+    var node = document.createElement("div"); node.className = "unit-node";
+    var head = document.createElement("div"); head.className = "unit-head";
+    var nm = document.createElement("strong"); nm.textContent = u.name;
+    head.appendChild(nm);
+
+    var mcount = membersOfUnit(u.id).length;
+    var cnt = document.createElement("span"); cnt.className = "cat-count";
+    cnt.textContent = mcount ? toFa(mcount) + " نفر" : "بدون عضو";
+    head.appendChild(cnt);
+
+    var bAdd = document.createElement("button");
+    bAdd.type = "button"; bAdd.className = "chip"; bAdd.textContent = "+ زیرواحد";
+    bAdd.addEventListener("click", function(){
+      var n = prompt("نام زیرواحدِ تازه زیر «" + u.name + "»:");
+      if(n && n.trim()) unitWrite("add", {parent_id:u.id, name:n.trim()});
+    });
+    head.appendChild(bAdd);
+
+    var bRen = document.createElement("button");
+    bRen.type = "button"; bRen.className = "chip"; bRen.textContent = "تغییر نام";
+    bRen.addEventListener("click", function(){
+      var n = prompt("نام تازهٔ واحد:", u.name);
+      if(n && n.trim() && n.trim() !== u.name) unitWrite("rename", {id:u.id, name:n.trim()});
+    });
+    head.appendChild(bRen);
+
+    var bDel = document.createElement("button");
+    bDel.type = "button"; bDel.className = "chip"; bDel.textContent = "حذف واحد";
+    bDel.title = "حذفِ این واحد؛ زیرواحدهایش یک پله بالا می‌آیند و کارها دست‌نمی‌خورند";
+    bDel.addEventListener("click", function(){
+      if(confirm("واحدِ «" + u.name + "» حذف شود؟ (کارها و زیرواحدها می‌مانند)"))
+        unitWrite("delete", {id:u.id});
+    });
+    head.appendChild(bDel);
+    node.appendChild(head);
+
+    node.appendChild(unitMemberRow(u.id));
+
+    var kids = unitChildren(u.id, area);
+    if(kids.length){
+      var kidsBox = document.createElement("div"); kidsBox.className = "unit-kids";
+      kids.forEach(function(c){ kidsBox.appendChild(unitNode(c, area)); });
+      node.appendChild(kidsBox);
+    }
+    return node;
+  }
+
   function renderAcl(){
     var box = $("acl");
     if(!box) return;
@@ -2902,103 +3009,41 @@
     if(!isOwner()){
       var g0 = document.createElement("p");
       g0.className = "sub";
-      g0.textContent = "ویرایش سلسله‌مراتب فقط به دست مالک انجام می‌شود.";
+      g0.textContent = "ویرایش چارت سازمانی فقط به دست مالک انجام می‌شود.";
       box.appendChild(g0);
       return;
     }
-    var everyone = allPeople().filter(hasLogin);
     var areaNames = (cats.areas || []).map(function(a){ return a.name; });
     if(!areaNames.length){
       var s0 = document.createElement("p"); s0.className = "sub";
-      s0.textContent = "هنوز حوزه‌ای ندارید. ابتدا در «ویرایش دسته‌ها» حوزه بسازید.";
+      s0.textContent = "هنوز حوزه‌ای ندارید. ابتدا در «⚙ ویرایش دسته‌ها» حوزه بسازید.";
       box.appendChild(s0); return;
     }
-
-    var intro = document.createElement("p");
-    intro.className = "sub";
-    intro.textContent = "برای هر حوزه، مدیرِ مستقیمِ هر شخص را انتخاب کنید. هر کس کارهای خودش و "
-      + "زیردستانِ درختی‌اش در همان حوزه را می‌بیند؛ عضوِ بی‌زیردست فقط کارهای خودش را. "
-      + "«— (بی‌مدیر)» یعنی بالاترین فرد در آن حوزه.";
-    box.appendChild(intro);
 
     areaNames.forEach(function(area){
       var block = document.createElement("div");
       block.className = "aclblock";
       tint(block, area);
 
-      var head = document.createElement("div");
-      head.className = "row";
-      var nm = document.createElement("strong");
-      nm.textContent = area; nm.style.flex = "0 0 auto";
+      var head = document.createElement("div"); head.className = "row";
+      var nm = document.createElement("strong"); nm.textContent = area; nm.style.flex = "0 0 auto";
       head.appendChild(nm);
+      var bAdd = document.createElement("button");
+      bAdd.type = "button"; bAdd.className = "chip"; bAdd.textContent = "+ واحد";
+      bAdd.addEventListener("click", function(){
+        var n = prompt("نام واحدِ تازه در حوزهٔ «" + area + "»:");
+        if(n && n.trim()) unitWrite("add", {area:area, name:n.trim()});
+      });
+      head.appendChild(bAdd);
       block.appendChild(head);
 
-      // افرادِ مرتبط با این حوزه: همهٔ کاربران + هر کس که ردیف org در این حوزه دارد
-      var names = everyone.slice();
-      org.forEach(function(r){ if(r.area === area && names.indexOf(r.person) < 0) names.push(r.person); });
-      if(!names.length){
+      var roots = unitChildren(null, area);
+      if(!roots.length){
         var e0 = document.createElement("span");
-        e0.className = "sub"; e0.textContent = "هنوز کسی حساب ندارد.";
+        e0.className = "sub"; e0.textContent = "هنوز واحدی در این حوزه نیست.";
         block.appendChild(e0);
       }
-
-      names.forEach(function(person){
-        var e = orgEntry(area, person) || {manager:"", role:"member"};
-        var r = document.createElement("div"); r.className = "pickrow";
-        var lb = document.createElement("span");
-        lb.className = "pklabel"; lb.textContent = person;
-        r.appendChild(lb);
-
-        var mg = document.createElement("span"); mg.className = "sub"; mg.textContent = "مدیر:";
-        r.appendChild(mg);
-        var sel = document.createElement("select");
-        sel.className = "w150";
-        sel.setAttribute("aria-label", "مدیرِ " + person + " در " + area);
-        var none = document.createElement("option");
-        none.value = ""; none.textContent = "— (بی‌مدیر)";
-        sel.appendChild(none);
-        everyone.forEach(function(p){
-          if(p === person) return;
-          var o = document.createElement("option");
-          o.value = p; o.textContent = p;
-          sel.appendChild(o);
-        });
-        sel.value = e.manager || "";
-
-        var rl = document.createElement("span"); rl.className = "sub"; rl.textContent = "نقش:";
-        var roleSel = document.createElement("select");
-        roleSel.className = "w150";
-        roleSel.setAttribute("aria-label", "نقشِ " + person + " در " + area);
-        ORG_ROLES.forEach(function(rr){
-          var o = document.createElement("option");
-          o.value = rr[0]; o.textContent = rr[1];
-          roleSel.appendChild(o);
-        });
-        roleSel.value = (e.role === "manager") ? "manager" : "member";
-
-        sel.addEventListener("change", function(){
-          orgWrite("set", {area:area, person:person, manager:sel.value, role:roleSel.value});
-        });
-        roleSel.addEventListener("change", function(){
-          orgWrite("set", {area:area, person:person, manager:(sel.value || ""), role:roleSel.value});
-        });
-        r.appendChild(sel);
-        r.appendChild(rl);
-        r.appendChild(roleSel);
-
-        if(orgEntry(area, person)){
-          var del = document.createElement("button");
-          del.type = "button"; del.className = "chip";
-          del.textContent = "حذف از حوزه";
-          del.title = "حذفِ این شخص از سلسله‌مراتبِ این حوزه";
-          del.addEventListener("click", function(){
-            if(confirm("«" + person + "» از سلسله‌مراتبِ حوزهٔ «" + area + "» حذف شود؟"))
-              orgWrite("remove", {area:area, person:person});
-          });
-          r.appendChild(del);
-        }
-        block.appendChild(r);
-      });
+      roots.forEach(function(u){ block.appendChild(unitNode(u, area)); });
       box.appendChild(block);
     });
   }
@@ -3068,7 +3113,7 @@
 
         var subIn = document.createElement("input");
         subIn.type = "text"; subIn.value = s;
-        subIn.setAttribute("aria-label","نام زیردسته");
+        subIn.setAttribute("aria-label","نام واحد");
         subIn.addEventListener("change", function(){
           var v = subIn.value.trim();
           if(!v){ subIn.value = s; return; }
@@ -3091,7 +3136,7 @@
         });
         var x = document.createElement("button");
         x.type="button"; x.className="ghost danger mini"; x.textContent="حذف";
-        x.title = n ? "حذف زیردسته — " + toFa(n) + " کار بی‌زیردسته می‌شوند" : "حذف زیردسته";
+        x.title = n ? "حذف واحد — " + toFa(n) + " کار بی‌واحد می‌شوند" : "حذف واحد";
         confirmable(x, "حذف؟", function(){ removeSub(idx, si); });
         rowS.appendChild(x);
         subs.appendChild(rowS);
@@ -3102,7 +3147,7 @@
       f.className="row"; f.style.marginTop="8px";
       var w = document.createElement("div"); w.className="grow";
       var ns = document.createElement("input");
-      ns.type="text"; ns.placeholder="زیردسته تازه…"; ns.setAttribute("aria-label","زیردسته تازه");
+      ns.type="text"; ns.placeholder="واحد تازه…"; ns.setAttribute("aria-label","واحد تازه");
       w.appendChild(ns);
       var b2 = document.createElement("button"); b2.type="submit"; b2.textContent="افزودن";
       f.appendChild(w); f.appendChild(b2);
@@ -3697,18 +3742,18 @@
   function addSub(idx,name){
     var a=cloneAreas(); if(!a[idx]) return;
     a[idx].subs = a[idx].subs||[];
-    if(a[idx].subs.indexOf(name)>=0){ note("زیردسته‌ای با این نام در این حوزه هست.", true); return; }
+    if(a[idx].subs.indexOf(name)>=0){ note("واحد‌ای با این نام در این حوزه هست.", true); return; }
     a[idx].subs.push(name); saveCats(a);
   }
 
-  /* تغییر نام زیردسته: هم در تنظیمات، هم روی کارهای همان زیردسته در همان حوزه */
+  /* تغییر نام واحد: هم در تنظیمات، هم روی کارهای همان واحد در همان حوزه */
   function renameSub(idx, si, name){
     var a = cloneAreas();
     if(!a[idx] || !a[idx].subs) return;
     var old = a[idx].subs[si], areaName = a[idx].name;
     if(old === name) return;
     if(a[idx].subs.some(function(s,k){ return k !== si && s === name; })){
-      note("زیردسته‌ای با این نام در این حوزه هست.", true); renderCats(); return;
+      note("واحد‌ای با این نام در این حوزه هست.", true); renderCats(); return;
     }
     a[idx].subs[si] = name;
     var affected = tasks.filter(function(t){ return (t.area||"") === areaName && (t.sub||"") === old; });
@@ -3755,7 +3800,7 @@
     return s;
   }
   function buildCSV(rows){
-    var head = ["اولویت امروز","شماره","پروژه","حوزه","زیردسته","کار","اولویت","شخص مربوط","وضعیت","پیشرفت",
+    var head = ["اولویت امروز","شماره","پروژه","حوزه","واحد","کار","اولویت","شخص مربوط","وضعیت","پیشرفت",
                 "حجم کار","وزن حجم","درصد پیشرفت","حجم باقی‌مانده",
                 "مهلت (شمسی)","مهلت (میلادی)","یادآور (شمسی)","تکرار","تاریخ انجام (شمسی)","توضیحات","شناسه"];
     var lines = [head.map(csvCell).join(",")];
@@ -3899,7 +3944,7 @@
       {name:"شماره", w:9},
       {name:"پروژه", w:18},
       {name:"حوزه", w:20},
-      {name:"زیردسته", w:24},
+      {name:"واحد", w:24},
       {name:"کار", w:42},
       {name:"اولویت", w:10},
       {name:"شخص مربوط", w:16},
@@ -3980,7 +4025,7 @@
     var bits = [];
     bits.push(filter.status === "open" ? "کارهای باز" : filter.status === "done" ? "کارهای انجام‌شده" : "همهٔ کارها");
     if(filter.area !== "all") bits.push("حوزهٔ " + filter.area);
-    if(filter.sub !== "all") bits.push("زیردستهٔ " + filter.sub);
+    if(filter.sub !== "all") bits.push("واحدٔ " + filter.sub);
     if(filter.prio !== "all") bits.push("اولویت " + filter.prio);
     if(filter.person !== "all") bits.push("شخص " + filter.person);
     if(filter.prog !== "all") bits.push("پیشرفت " + filter.prog);
@@ -4026,7 +4071,7 @@
 
   var IMP_MAP = {
     "اولویت امروز":"rank", "شماره":"num", "پروژه":"project",
-    "حوزه":"area", "زیردسته":"sub", "کار":"title", "اولویت":"priority",
+    "حوزه":"area", "واحد":"sub", "کار":"title", "اولویت":"priority",
     "شخص مربوط":"person", "شخص":"person", "وضعیت":"status", "پیشرفت":"progress",
     "حجم کار":"size", "حجم":"size", "درصد پیشرفت":"pct",
     "مهلت (شمسی)":"due", "مهلت":"due", "مهلت (میلادی)":"dueISO",
@@ -4339,10 +4384,10 @@
   $("f-due-slot").appendChild(addDue.el);
 
   function openAddExtras(){
-    /* حوزه و زیردسته را روی دسته‌ای که باز است بگذار */
+    /* حوزه و واحد را روی دسته‌ای که باز است بگذار */
     if(filter.area !== "all" && areaNames().indexOf(filter.area) >= 0){
       $("f-area").value = filter.area;
-      fillSelect($("f-sub"), subsOf(filter.area), "— بدون زیردسته —", filter.sub !== "all" ? filter.sub : "");
+      fillSelect($("f-sub"), subsOf(filter.area), "— بدون واحد —", filter.sub !== "all" ? filter.sub : "");
     }
     if(addDue) addDue.set(todayISO());
     $("f-title").focus();
@@ -4389,7 +4434,7 @@
   });
 
   $("f-area").addEventListener("change", function(){
-    fillSelect($("f-sub"), subsOf($("f-area").value), "— بدون زیردسته —", "");
+    fillSelect($("f-sub"), subsOf($("f-area").value), "— بدون واحد —", "");
   });
   $("addarea").addEventListener("submit", function(ev){
     ev.preventDefault();
@@ -4639,7 +4684,8 @@
       ver = st.version || 0;
       if(st.me){ ME = st.me; applyRole(); }
       if(st.options){ OPTIONS = st.options; }
-      org = st.org || [];
+      units = st.units || [];
+      umembers = st.umembers || [];
       syncOptions();
       cur = {tasks: st.tasks || [], config: st.config || {}};
       fireAll();

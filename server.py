@@ -149,9 +149,10 @@ def role_of(name):
     return "manager" if store.is_manager(name) else "member"
 
 
-def can_see(u, t):
-    """دیدن بر پایهٔ سلسله‌مراتب (org_member): خودش + زیردستانِ درختیِ همان حوزه
-    + ارجاع‌دهنده/همکار + «خودم»های خودش (و مدیر مستقیمش جز وقتی خصوصی)."""
+def can_see(u, t, see_set=None, mgr_set=None):
+    """دیدنِ واحدمحور: خودش (assignee) + ارجاع‌دهنده/همکار + هر کاری که در واحدی است
+    که او در آن یا یکی از والدهایش نقشِ مدیر/ناظر دارد + «خودم»های خودش (و مدیرِ واحدش
+    جز وقتی خصوصی). see_set/mgr_set را state_for یک‌بار محاسبه و پاس می‌دهد."""
     if u.get("role") == "owner":
         return True
     name = u.get("name", "")
@@ -163,26 +164,33 @@ def can_see(u, t):
         return True
     area = t.get("area", "") or ""
     assignee = t.get("person", "") or ""
+    uid = store.unit_by_name(area, t.get("sub", "") or "")   # واحدِ کار
     if assignee == "خودم":                   # کار شخصی
         creator = t.get("creator", "") or ""
         if creator == name:
             return True
-        if not t.get("isPrivate") and area and store.direct_manager(area, creator) == name:
+        if mgr_set is None:
+            mgr_set = store.role_units(name, ("manager",))
+        if not t.get("isPrivate") and uid and uid in mgr_set:
             return True
         return False
-    if area and assignee and store.is_ancestor(area, name, assignee):
-        return True                          # مدیرِ بالادستِ ارجاع‌شونده در همان حوزه
-    return False
+    if see_set is None:
+        see_set = store.role_units(name, ("manager", "viewer"))
+    return bool(uid and uid in see_set)
 
 
 def can_assign_to(u, person):
-    """به چه کسانی می‌توان کار داد: خودِ شخص، یا زیردستانِ درختیِ او در هر حوزه."""
+    """به چه کسانی می‌توان کار داد: خودِ شخص، یا اعضای واحدهایی که او مدیرشان است
+    (و زیرواحدهایشان)."""
     if u.get("role") == "owner":
         return True
     name = u.get("name", "")
     if not person or person == name:
         return True
-    return store.manages_anywhere(name, person)
+    mgr_units = store.role_units(name, ("manager",))
+    if not mgr_units:
+        return False
+    return bool(mgr_units & store.person_units(person))
 
 
 # فیلدهایی که «دارندهٔ فعلی» (assignee) اجازهٔ تغییرشان را دارد.
@@ -199,7 +207,7 @@ def may_write(u, op, path, data):
     name = u.get("name", "")
 
     if (path.startswith("config/") or path.startswith("options/")
-            or path.startswith("org/")):
+            or path.startswith("unit/") or path.startswith("umember/")):
         return False, None, "این بخش فقط به دست مالک تغییر می‌کند."
 
     if not path.startswith("tasks/"):
@@ -222,9 +230,19 @@ def may_write(u, op, path, data):
 
     area = cur.get("area", "") or ""
     assignee = cur.get("person", "") or ""
+    uid = store.unit_by_name(area, cur.get("sub", "") or "")
 
-    # مدیرِ بالادستِ ارجاع‌شونده: ارجاع‌شونده را عوض می‌کند و می‌بندد، نه فیلدهای کار
-    if area and assignee and assignee != "خودم" and store.is_ancestor(area, name, assignee):
+    # کار شخصیِ «خودم»: فقط سازنده‌اش ویرایش می‌کند (مدیر فقط می‌بیند)
+    if assignee == "خودم":
+        if cur.get("creator", "") == name:
+            clean = {k: v for k, v in (data or {}).items() if k in MEMBER_FIELDS}
+            if not clean:
+                return False, None, "این فیلدها به دست شما تغییر نمی‌کنند."
+            return True, clean, ""
+        return False, None, "این کار شخصیِ شخصِ دیگری است."
+
+    # مدیرِ واحدِ کار: ارجاع‌شونده را عوض می‌کند و می‌بندد، نه فیلدهای کار
+    if uid and uid in store.role_units(name, ("manager",)):
         if "person" in (data or {}) and not can_assign_to(u, data["person"]):
             return False, None, "اجازهٔ دادن کار به این شخص را ندارید."
         clean = {k: v for k, v in (data or {}).items() if k in MANAGER_FIELDS}
@@ -242,25 +260,29 @@ def may_write(u, op, path, data):
 
 
 def state_for(u):
+    name = u.get("name", "")
+    owner = (u.get("role") == "owner")
+    see_set = None if owner else store.role_units(name, ("manager", "viewer"))
+    mgr_set = None if owner else store.role_units(name, ("manager",))
     tasks = []
     for tid, t in store.list_tasks().items():
-        if can_see(u, t):
+        if owner or can_see(u, t, see_set, mgr_set):
             d = dict(t)
             d["id"] = tid
             tasks.append(d)
     cfg = store.get_config()
-    name = u.get("name", "")
     me = {"name": name, "role": u.get("role", "member"),
           "acl": {"role": role_of(name)}, "people": [], "users": []}
     out = {"version": store.version(), "me": me, "tasks": tasks, "config": cfg,
            "options": store.list_options()}
-    if u.get("role") == "owner":
+    if owner:
         allu = store.list_users()
         me["people"] = [x.get("name", "") for x in allu]
         me["users"] = [{"name": x.get("name", ""), "role": x.get("role", "member"),
                         "token": x.get("token", ""), "haspass": has_pw(x)}
                        for x in allu]
-        out["org"] = store.list_org()      # سلسله‌مراتب برای ویرایشگر (فقط مالک)
+        out["units"] = store.list_units()             # چارت (فقط مالک)
+        out["umembers"] = store.list_unit_members()   # عضویت‌ها (فقط مالک)
     return out
 
 
@@ -602,17 +624,20 @@ class H(BaseHTTPRequestHandler):
                 path = str(o.get("path") or "")
                 data = o.get("data")
                 is_opt = path.startswith("options/")
-                is_org = path.startswith("org/")
+                is_unit = path.startswith("unit/")
+                is_umem = path.startswith("umember/")
                 if is_opt:
                     valid_ops = ("add", "update", "delete", "reorder")
-                elif is_org:
+                elif is_unit:
+                    valid_ops = ("add", "rename", "move", "delete", "reorder")
+                elif is_umem:
                     valid_ops = ("set", "remove")
                 else:
                     valid_ops = ("set", "update", "delete")
                 if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
                 if not (path.startswith("tasks/") or path.startswith("config/")
-                        or is_opt or is_org):
+                        or is_opt or is_unit or is_umem):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -632,8 +657,10 @@ class H(BaseHTTPRequestHandler):
                             v = store.config_update(key, data or {})
                     elif kind == "options":
                         v = store.options_write(key, op, data or {})
-                    elif kind == "org":
-                        v = store.org_write(op, data or {})
+                    elif kind == "unit":
+                        v = store.unit_write(op, data or {})
+                    elif kind == "umember":
+                        v = store.umember_write(op, data or {})
                     else:
                         if op == "delete":
                             v = store.task_delete(key)

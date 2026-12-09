@@ -84,16 +84,15 @@ def main():
     if not users.get("users"):
         cur.execute("INSERT OR IGNORE INTO app_user(name,role) VALUES(?,?)", (OWNER, "owner"))
 
-    # ---- سلسله‌مراتب per-area از access.roles (سطح اول؛ مدیر = مالک) ----
-    roles = ((cfg.get("access", {}) or {}).get("roles") or {})
+    # ---- چارت سازمانی: واحدها از زیردسته‌های هر حوزه (واحدهای ریشه) ----
+    # عضویتِ افراد خالی می‌ماند؛ مالک همه را می‌بیند و تخصیصِ افراد به واحدها در چارت انجام می‌شود.
+    import uuid as _uuid
     for a in (cfg.get("categories", {}) or {}).get("areas", []):
         area = a.get("name")
-        cur.execute("INSERT OR REPLACE INTO org_member(area,person,manager,role) VALUES(?,?,?,?)",
-                    (area, OWNER, None, "manager"))
-        for person, r in roles.items():
-            if person == OWNER: continue
-            cur.execute("INSERT OR REPLACE INTO org_member(area,person,manager,role) VALUES(?,?,?,?)",
-                        (area, person, OWNER, r.get("role", "member")))
+        for i, s in enumerate(a.get("subs", []) or []):
+            uid = "u" + _uuid.uuid4().hex[:12]
+            cur.execute("INSERT INTO unit(id,area,parent_id,name,ord) VALUES(?,?,?,?,?)",
+                        (uid, area, None, s, i))
 
     # ---- کارها (هیچ فیلدی دور ریخته نمی‌شود؛ هرکدام خانهٔ نوع‌دارِ خودش) ----
     def _int(v, d=None):
@@ -160,7 +159,7 @@ def main():
     print("  رکوردها:", c("select count(*) from record"))
     print("  کارها:", c("select count(*) from task"), "(منبع: %d)" % n)
     print("  اشخاص (app_user):", c("select count(*) from app_user"))
-    print("  org_member:", c("select count(*) from org_member"))
+    print("  units:", c("select count(*) from unit"))
     print("  نظرات (از note):", c("select count(*) from comment"))
     print("  یادآورها (reminder):", c("select count(*) from reminder"))
     print("  config:", c("select count(*) from config"))

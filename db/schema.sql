@@ -248,24 +248,33 @@ CREATE TABLE IF NOT EXISTS session (
   name    TEXT,
   created INTEGER
 );
--- سلسله‌مراتب سازمانیِ per-area (جایگزین ACL تخت):
--- هر شخص در هر حوزه یک مدیرِ مستقیم و یک نقش دارد. دیدِ هر کس =
--- کارهای خودش + کارهای زیردستانش (درختی در همان حوزه) + کارهای «خودم» که خودش ساخته.
-CREATE TABLE IF NOT EXISTS org_member (
-  area    TEXT NOT NULL,
-  person  TEXT NOT NULL,
-  manager TEXT,            -- مدیرِ مستقیمِ این شخص در این حوزه (NULL = رأس حوزه)
-  role    TEXT,            -- manager | member | viewer (در این حوزه)
-  PRIMARY KEY (area, person)
+-- چارت سازمانی: درختِ واحدها (دپارتمان‌ها) per-area، با تودرتویی.
+-- حوزه (area) ریشهٔ چارت است؛ واحدها زیرِ آن و می‌توانند زیرواحد داشته باشند.
+CREATE TABLE IF NOT EXISTS unit (
+  id        TEXT PRIMARY KEY,     -- شناسهٔ داخلی واحد
+  area      TEXT NOT NULL,        -- حوزه (ریشهٔ چارت)
+  parent_id TEXT,                 -- واحدِ والد (NULL = مستقیم زیرِ حوزه)
+  name      TEXT NOT NULL,        -- نام واحد (در هر حوزه یکتا نگه داشته می‌شود)
+  ord       INTEGER DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS ix_org_manager ON org_member(area, manager);
+CREATE INDEX IF NOT EXISTS ix_unit_area   ON unit(area);
+CREATE INDEX IF NOT EXISTS ix_unit_parent ON unit(parent_id);
+
+-- عضویتِ افراد در واحدها با نقش. یک شخص می‌تواند در چند واحد باشد (چند ردیف).
+CREATE TABLE IF NOT EXISTS unit_member (
+  unit_id TEXT NOT NULL REFERENCES unit(id) ON DELETE CASCADE,
+  person  TEXT NOT NULL,
+  role    TEXT,              -- manager | member | viewer (در این واحد)
+  PRIMARY KEY (unit_id, person)
+);
+CREATE INDEX IF NOT EXISTS ix_unitmember_person ON unit_member(person);
 
 -- ---------------------------------------------------------------------
--- مدل دسترسی (در کد اعمال می‌شود):
--- دیدن: خودش + زیردستانِ درختیِ همان حوزه + «خودم»های خودش. عضو حوزه ≠ دیدِ کل حوزه.
---   کار «خودم» (assignee=خودم): سازنده + مدیر مستقیمش در آن حوزه؛ با is_private=1 فقط سازنده (و مالک).
+-- مدل دسترسی (واحدمحور، تودرتو؛ در کد اعمال می‌شود):
+-- کار به واحدِ خود (area + sub←نام واحد) تعلق دارد.
+-- دیدن (غیرمالک): کارِ خودش (assignee) + کارهایی که ارجاع‌دهنده/همکارشان است
+--   + هر کاری که در واحدی است که او در آن یا در یکی از والدهایش نقشِ مدیر/ناظر دارد.
+--   «مدیر» می‌تواند ارجاع‌شونده را عوض کند و ببندد؛ «ناظر» فقط خواندنی؛ «عضو» فقط کار خودش.
+--   کار «خودم» (assignee=خودم): سازنده + مدیرِ واحدِ کار؛ با is_private=1 فقط سازنده (و مالک).
 -- ویرایش فیلدها: فقط دارندهٔ فعلی (assignee)، آن‌هم بخش‌های مربوط به خودش.
--- مدیرِ بالادست: کارِ زیردست را می‌بیند، می‌تواند ارجاع‌شونده را عوض کند و کار را ببندد،
---   ولی عنوان/مهلت/اولویت و فیلدها را تغییر نمی‌دهد.
--- همکار: فقط یادداشت/پیوست/تایمرِ خودش؛ بیرون از زنجیرهٔ دست‌به‌دست.
 -- =====================================================================

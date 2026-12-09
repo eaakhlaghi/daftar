@@ -351,8 +351,8 @@
   }
   function applyRole(){
     var own = isOwner();
-    ["btn-cats","btn-access"].forEach(function(id){ var b=$(id); if(b) b.hidden = !own; });
-    if(!own){ ["catspanel","accesspanel"].forEach(function(id){ var p=$(id); if(p) p.hidden = true; }); }
+    ["btn-cats","btn-access","btn-opts"].forEach(function(id){ var b=$(id); if(b) b.hidden = !own; });
+    if(!own){ ["catspanel","accesspanel","optspanel"].forEach(function(id){ var p=$(id); if(p) p.hidden = true; }); }
     var lo = $("x-logout"); if(lo) lo.title = "خروج " + (ME.name || "");
     /* مالک تا رمز نگذاشته، با توکن وارد می‌شود؛ پیشنهاد ساختن رمز را نشانش می‌دهیم */
     var sp = $("x-setpass");
@@ -372,6 +372,7 @@
       "کارهایی که به شما سپرده شده. درصد پیشرفت و وضعیت را همین‌جا به‌روز کنید؛ همان لحظه دیده می‌شود.";
   }
   var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], acl = {};
+  var OPTIONS = {};
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
   var editingId = null, draft = null;
@@ -3305,6 +3306,116 @@
     fitToday();
   }
 
+  /* ===== گزینه‌های ویرایش‌پذیر (enum از DB) ===== */
+  function optAll(k){ return OPTIONS[k] || []; }
+  function optActive(k){ return optAll(k).filter(function(o){ return o.active; }); }
+  function optValues(k){ return optActive(k).map(function(o){ return o.value; }); }
+  function syncOptions(){
+    var st = optValues("task.stage"); if(st.length) PROGS = st;
+    var pr = optValues("task.priority"); if(pr.length) PRIOS = pr;
+    var sz = optActive("task.size");
+    if(sz.length){
+      SIZES = sz.map(function(o){ return [o.value, (o.weight != null ? o.weight : 3)]; });
+      SIZE_NAMES = SIZES.map(function(s){ return s[0]; });
+    }
+    var done = optActive("task.stage").filter(function(o){ return o.flag === "done"; })[0];
+    DONE_STAGE = done ? done.value : (PROGS.length ? PROGS[PROGS.length - 1] : "انجام‌شده");
+    fillOptionSelects();
+  }
+  function fillOptionSelects(){
+    var mk = function(k){ return optActive(k).map(function(o){ return {v:o.value, l:o.label || o.value}; }); };
+    var a = $("f-prio"); if(a){ var p = mk("task.priority"); if(p.length) fillPairs(a, p, a.value); }
+    var s = $("f-size"); if(s){ var z = mk("task.size");     if(z.length) fillPairs(s, z, s.value); }
+    var g = $("f-prog"); if(g){ var t = mk("task.stage");    if(t.length) fillPairs(g, t, g.value); }
+  }
+  function optWrite(op, setKey, data){
+    return db.batch([{op:op, path:"options/" + setKey, data:data || {}}]).then(function(){
+      if(!$("optspanel").hidden) renderOpts();
+    }, onWriteError);
+  }
+  var OPT_SETS = [
+    ["task.stage",    "مرحله‌ها", {done:true}],
+    ["task.priority", "اولویت",   {color:true}],
+    ["task.size",     "حجم کار",  {weight:true}],
+    ["label",         "برچسب‌ها", {color:true}]
+  ];
+  function renderOpts(){
+    var box = $("opts"); if(!box) return;
+    box.innerHTML = "";
+    OPT_SETS.forEach(function(cfg){
+      var setKey = cfg[0], title = cfg[1], feat = cfg[2];
+      var list = optAll(setKey);
+      var sect = document.createElement("div"); sect.className = "optset";
+      var h = document.createElement("h4"); h.className = "sect"; h.textContent = title;
+      sect.appendChild(h);
+      list.forEach(function(o, idx){
+        var row = document.createElement("div"); row.className = "optrow row";
+        var name = document.createElement("input");
+        name.type = "text"; name.value = o.label || o.value; name.className = "w150";
+        name.addEventListener("change", function(){
+          var t = name.value.trim();
+          if(t && t !== o.value) optWrite("update", setKey, {id:o.id, value:t, label:t});
+        });
+        row.appendChild(name);
+        if(feat.color){
+          var col = document.createElement("input"); col.type = "color"; col.value = o.color || "#888888";
+          col.addEventListener("change", function(){ optWrite("update", setKey, {id:o.id, color:col.value}); });
+          row.appendChild(col);
+        }
+        if(feat.weight){
+          var w = document.createElement("input"); w.type = "number"; w.min = "1"; w.className = "w120";
+          w.value = (o.weight != null ? o.weight : ""); w.placeholder = "وزن";
+          w.addEventListener("change", function(){ optWrite("update", setKey, {id:o.id, weight:w.value}); });
+          row.appendChild(w);
+        }
+        if(feat.done){
+          var dl = document.createElement("label"); dl.className = "mini";
+          var dr = document.createElement("input"); dr.type = "radio"; dr.name = "donestage";
+          dr.checked = (o.flag === "done");
+          dr.addEventListener("change", function(){ if(dr.checked) optWrite("update", setKey, {id:o.id, flag:"done"}); });
+          dl.appendChild(dr); dl.appendChild(document.createTextNode(" پایانی"));
+          row.appendChild(dl);
+        }
+        var al = document.createElement("label"); al.className = "mini";
+        var ac = document.createElement("input"); ac.type = "checkbox"; ac.checked = !!o.active;
+        ac.addEventListener("change", function(){ optWrite("update", setKey, {id:o.id, active:ac.checked}); });
+        al.appendChild(ac); al.appendChild(document.createTextNode(" فعال"));
+        row.appendChild(al);
+        var up = document.createElement("button"); up.type = "button"; up.className = "mini";
+        up.textContent = "↑"; up.disabled = (idx === 0);
+        up.addEventListener("click", function(){
+          var ids = list.map(function(x){ return x.id; });
+          ids.splice(idx, 1); ids.splice(idx - 1, 0, o.id);
+          optWrite("reorder", setKey, {ids:ids});
+        });
+        var dn = document.createElement("button"); dn.type = "button"; dn.className = "mini";
+        dn.textContent = "↓"; dn.disabled = (idx === list.length - 1);
+        dn.addEventListener("click", function(){
+          var ids = list.map(function(x){ return x.id; });
+          ids.splice(idx, 1); ids.splice(idx + 1, 0, o.id);
+          optWrite("reorder", setKey, {ids:ids});
+        });
+        row.appendChild(up); row.appendChild(dn);
+        var del = document.createElement("button"); del.type = "button"; del.className = "mini";
+        del.textContent = "✕"; del.title = "حذف";
+        del.addEventListener("click", function(){
+          if(confirm("حذف «" + (o.label || o.value) + "»؟")) optWrite("delete", setKey, {id:o.id});
+        });
+        row.appendChild(del);
+        sect.appendChild(row);
+      });
+      var addRow = document.createElement("div"); addRow.className = "optrow row";
+      var ni = document.createElement("input"); ni.type = "text"; ni.className = "w150"; ni.placeholder = "افزودن…";
+      var ab = document.createElement("button"); ab.type = "button"; ab.textContent = "افزودن";
+      var addFn = function(){ var t = ni.value.trim(); if(t){ optWrite("add", setKey, {value:t, label:t}); ni.value = ""; } };
+      ab.addEventListener("click", addFn);
+      ni.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); addFn(); } });
+      addRow.appendChild(ni); addRow.appendChild(ab);
+      sect.appendChild(addRow);
+      box.appendChild(sect);
+    });
+  }
+
   function renderAll(){
     renderPickers();
     renderCounts();
@@ -4321,6 +4432,7 @@
     ["btn-dash","dashpanel", null],
     ["btn-cats","catspanel", function(){ renderCats(); renderPeople(); }],
     ["btn-access","accesspanel", function(){ renderAcl(); }],
+    ["btn-opts","optspanel", function(){ renderOpts(); }],
     ["btn-help","helppanel", null]
   ];
   (function(){
@@ -4496,6 +4608,8 @@
     function apply(st){
       ver = st.version || 0;
       if(st.me){ ME = st.me; applyRole(); }
+      if(st.options){ OPTIONS = st.options; }
+      syncOptions();
       cur = {tasks: st.tasks || [], config: st.config || {}};
       fireAll();
     }

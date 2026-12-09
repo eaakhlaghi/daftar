@@ -60,6 +60,11 @@ def main():
     put_set("task.stage",    "مرحله",  ["شروع‌نشده", "در حال انجام", "منتظر بررسی", "تأیید", "انجام‌شده"])
     put_set("label",         "برچسب",  [])
 
+    # وزن عددی حجم کار (۱/۲/۳/۵/۸) و پرچم مرحلهٔ پایانی (done)
+    for name, w in (("خیلی کم", 1), ("کم", 2), ("متوسط", 3), ("زیاد", 5), ("خیلی زیاد", 8)):
+        cur.execute("UPDATE option SET weight=? WHERE set_key='task.size' AND value=?", (w, name))
+    cur.execute("UPDATE option SET flag='done' WHERE set_key='task.stage' AND value='انجام‌شده'")
+
     # ---- حوزه/زیردسته (از categories) در option ----
     put_set("area", "حوزه", [])
     for a in (cfg.get("categories", {}) or {}).get("areas", []):

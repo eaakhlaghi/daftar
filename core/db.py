@@ -68,6 +68,7 @@ _TASK_ADD = [
     ("created_raw", "TEXT"),
 ]
 _REMINDER_ADD = [("ord", "INTEGER DEFAULT 0")]
+_OPTION_ADD = [("weight", "INTEGER"), ("flag", "TEXT")]
 
 
 def parse_iso(s):
@@ -100,6 +101,7 @@ class Store:
                 self.con.executescript(f.read())
             self._add_missing("task", _TASK_ADD)
             self._add_missing("reminder", _REMINDER_ADD)
+            self._add_missing("option", _OPTION_ADD)
             # نسخهٔ داده برای long-poll
             row = self.con.execute(
                 "SELECT v FROM meta WHERE k='data_version'").fetchone()
@@ -413,6 +415,114 @@ class Store:
             v = self._bump()
             self.con.commit()
             return v
+
+    # ---------------------------------------------------------------- گزینه‌ها (enum قابل‌ویرایش)
+    def list_options(self):
+        """{set_key: [{id,value,label,color,ord,active,weight,flag}, ...]} مرتب بر ord,id.
+        شاملِ گزینه‌های غیرفعال هم هست؛ فرانت‌اند خودش برای انتخابگرها active را فیلتر می‌کند."""
+        with self.lock:
+            out = {}
+            # همهٔ مجموعه‌ها را بیاور، حتی خالی‌ها (مثل label) تا ویرایشگر ببیندشان
+            for r in self.con.execute("SELECT key FROM option_set").fetchall():
+                out.setdefault(r["key"], [])
+            for r in self.con.execute(
+                    "SELECT id,set_key,value,label,color,ord,active,weight,flag "
+                    "FROM option ORDER BY set_key, ord, id").fetchall():
+                out.setdefault(r["set_key"], []).append({
+                    "id": r["id"], "value": r["value"], "label": r["label"],
+                    "color": r["color"], "ord": r["ord"],
+                    "active": 1 if r["active"] else 0,
+                    "weight": r["weight"], "flag": r["flag"]})
+            return out
+
+    def options_write(self, set_key, op, data):
+        """ویرایش یک مجموعهٔ گزینه. op ∈ add|update|delete|reorder. خروجی: نسخهٔ تازه."""
+        data = data or {}
+        with self.lock:
+            # اطمینان از وجود option_set
+            self.con.execute(
+                "INSERT OR IGNORE INTO option_set(key,title) VALUES(?,?)",
+                (set_key, data.get("set_title") or set_key))
+
+            if op == "add":
+                row = self.con.execute(
+                    "SELECT COALESCE(MAX(ord),-1)+1 AS n FROM option WHERE set_key=?",
+                    (set_key,)).fetchone()
+                ordv = data.get("ord")
+                ordv = row["n"] if ordv is None else int(ordv)
+                val = str(data.get("value") or data.get("label") or "").strip()
+                self.con.execute(
+                    "INSERT INTO option(set_key,value,label,color,ord,active,weight,flag) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (set_key, val, data.get("label") or val, data.get("color"),
+                     ordv, 1 if data.get("active", 1) else 0,
+                     self._optint(data.get("weight")), data.get("flag")))
+            elif op == "update":
+                oid = data.get("id")
+                if oid is None:
+                    raise ValueError("option id لازم است")
+                # تغییر نامِ مقدار → همان را در کارهای موجود هم بازنویسی کن (بدون یتیم‌شدن)
+                if "value" in data:
+                    old = self.con.execute(
+                        "SELECT value FROM option WHERE id=? AND set_key=?",
+                        (oid, set_key)).fetchone()
+                    newv = str(data["value"])
+                    if old and old["value"] != newv:
+                        self._cascade_rename(set_key, old["value"], newv)
+                fields, vals = [], []
+                for k in ("value", "label", "color", "flag"):
+                    if k in data:
+                        fields.append("%s=?" % k)
+                        vals.append(data[k])
+                if "ord" in data:
+                    fields.append("ord=?"); vals.append(int(data["ord"]))
+                if "active" in data:
+                    fields.append("active=?"); vals.append(1 if data["active"] else 0)
+                if "weight" in data:
+                    fields.append("weight=?"); vals.append(self._optint(data["weight"]))
+                # پرچم done یکتاست: اگر این گزینه done شد، بقیهٔ همان مجموعه پاک شوند
+                if data.get("flag") == "done":
+                    self.con.execute(
+                        "UPDATE option SET flag=NULL WHERE set_key=? AND id<>?",
+                        (set_key, oid))
+                if fields:
+                    self.con.execute(
+                        "UPDATE option SET %s WHERE id=? AND set_key=?" % ",".join(fields),
+                        vals + [oid, set_key])
+            elif op == "delete":
+                oid = data.get("id")
+                self.con.execute(
+                    "DELETE FROM option WHERE id=? AND set_key=?", (oid, set_key))
+            elif op == "reorder":
+                for i, oid in enumerate(data.get("ids") or []):
+                    self.con.execute(
+                        "UPDATE option SET ord=? WHERE id=? AND set_key=?",
+                        (i, oid, set_key))
+            else:
+                raise ValueError("op گزینه نامعتبر: %s" % op)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def _cascade_rename(self, set_key, old, new):
+        """تغییر نامِ یک مقدار enum را در کارهای موجود هم اعمال کن."""
+        if set_key == "task.priority":
+            self.con.execute("UPDATE task SET priority=? WHERE priority=?", (new, old))
+        elif set_key == "task.size":
+            self.con.execute("UPDATE task SET size=? WHERE size=?", (new, old))
+        elif set_key in ("task.stage", "task.progress"):
+            self.con.execute("UPDATE task SET progress=? WHERE progress=?", (new, old))
+            self.con.execute(
+                "UPDATE record SET stage=? WHERE type='task' AND stage=?", (new, old))
+
+    @staticmethod
+    def _optint(v):
+        if v in (None, ""):
+            return None
+        try:
+            return int(v)
+        except Exception:
+            return None
 
     # ---------------------------------------------------------------- کاربران
     def list_users(self):

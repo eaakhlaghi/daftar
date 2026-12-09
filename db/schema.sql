@@ -190,7 +190,9 @@ CREATE TABLE IF NOT EXISTS option (
   label   TEXT,              -- نمایش
   color   TEXT,              -- رنگ (برای برچسب/اولویت)
   ord     INTEGER DEFAULT 0,
-  active  INTEGER DEFAULT 1
+  active  INTEGER DEFAULT 1,
+  weight  INTEGER,           -- وزن عددی (برای حجم کار: جمع «باقی‌مانده»)
+  flag    TEXT               -- پرچم نقش گزینه، مثل 'done' برای مرحلهٔ پایانی
 );
 CREATE INDEX IF NOT EXISTS ix_option_set ON option(set_key, active);
 

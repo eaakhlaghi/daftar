@@ -190,7 +190,7 @@ def may_write(u, op, path, data):
     if a["role"] == "viewer":
         return False, None, "دسترسی شما فقط خواندنی است."
 
-    if path.startswith("config/"):
+    if path.startswith("config/") or path.startswith("options/"):
         return False, None, "تنظیمات فقط به دست مالک تغییر می‌کند."
 
     if not path.startswith("tasks/"):
@@ -245,7 +245,8 @@ def state_for(u):
         me["users"] = [{"name": x.get("name", ""), "role": x.get("role", "member"),
                         "token": x.get("token", ""), "haspass": has_pw(x)}
                        for x in allu]
-    return {"version": store.version(), "me": me, "tasks": tasks, "config": cfg}
+    return {"version": store.version(), "me": me, "tasks": tasks, "config": cfg,
+            "options": store.list_options()}
 
 
 # ---------------------------------------------------------------- وب
@@ -584,9 +585,12 @@ class H(BaseHTTPRequestHandler):
                 op = o.get("op")
                 path = str(o.get("path") or "")
                 data = o.get("data")
-                if op not in ("set", "update", "delete"):
+                is_opt = path.startswith("options/")
+                valid_ops = (("add", "update", "delete", "reorder") if is_opt
+                             else ("set", "update", "delete"))
+                if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
-                if not (path.startswith("tasks/") or path.startswith("config/")):
+                if not (path.startswith("tasks/") or path.startswith("config/") or is_opt):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -594,22 +598,27 @@ class H(BaseHTTPRequestHandler):
                 staged.append((op, path, clean))
 
             v = store.version()
-            for op, path, data in staged:
-                kind, key = path.split("/", 1)
-                if kind == "config":
-                    if op == "delete":
-                        v = store.config_delete(key)
-                    elif op == "set":
-                        v = store.config_set(key, data)
+            try:
+                for op, path, data in staged:
+                    kind, key = path.split("/", 1)
+                    if kind == "config":
+                        if op == "delete":
+                            v = store.config_delete(key)
+                        elif op == "set":
+                            v = store.config_set(key, data)
+                        else:
+                            v = store.config_update(key, data or {})
+                    elif kind == "options":
+                        v = store.options_write(key, op, data or {})
                     else:
-                        v = store.config_update(key, data or {})
-                else:
-                    if op == "delete":
-                        v = store.task_delete(key)
-                    elif op == "set":
-                        v = store.task_set(key, data or {}, u.get("name", ""))
-                    else:
-                        v = store.task_update(key, data or {}, u.get("name", ""))
+                        if op == "delete":
+                            v = store.task_delete(key)
+                        elif op == "set":
+                            v = store.task_set(key, data or {}, u.get("name", ""))
+                        else:
+                            v = store.task_update(key, data or {}, u.get("name", ""))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
         notify()
         return self._json(200, {"ok": True, "version": v})
 

@@ -194,9 +194,9 @@ def can_assign_to(u, person):
 
 
 # فیلدهایی که «دارندهٔ فعلی» (assignee) اجازهٔ تغییرشان را دارد.
-MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators"}
+MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators", "labels"}
 # فیلدهایی که «مدیرِ بالادست» مجاز است: عوض‌کردن ارجاع‌شونده + بستن + همکاران؛ نه فیلدهای کار.
-MANAGER_FIELDS = {"person", "progress", "status", "doneAt", "collaborators"}
+MANAGER_FIELDS = {"person", "progress", "status", "doneAt", "collaborators", "labels"}
 
 
 def may_write(u, op, path, data):

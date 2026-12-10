@@ -143,7 +143,7 @@ class Store:
 
     # ---------------------------------------------------------------- کارها
     def _row_to_task(self, r, reminders, note, collaborators=None, history=None,
-                     childcounts=None, times=None):
+                     childcounts=None, times=None, labels=None):
         """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
         def num(v, d=0):
             try:
@@ -200,6 +200,7 @@ class Store:
             "childTotal":  (childcounts or {}).get("total", 0),
             "childOpen":   (childcounts or {}).get("open", 0),
             "times":       times or [],
+            "labels":      labels or [],
         }
 
     def _reminders_of(self, record_ids):
@@ -240,6 +241,18 @@ class Store:
                 out[row["record_id"]].append(row["person"])
         return out
 
+    def _labels_of(self, record_ids):
+        """record_id → فهرست option_idهای برچسب‌های متصل."""
+        out = {rid: [] for rid in record_ids}
+        if not record_ids:
+            return out
+        for row in self.con.execute(
+                "SELECT record_id, option_id FROM label_link "
+                "ORDER BY record_id, option_id").fetchall():
+            if row["record_id"] in out:
+                out[row["record_id"]].append(row["option_id"])
+        return out
+
     def _notes_of(self, record_ids):
         """record_id → متنِ یادداشت (بدنهٔ قدیمی‌ترین comment همان کار)."""
         out = {rid: "" for rid in record_ids}
@@ -271,6 +284,7 @@ class Store:
             hist = self._history_of(ids)
             kids = self._child_counts(ids)
             times = self._times_of(ids)
+            labels = self._labels_of(ids)
             out = {}
             for r in rows:
                 out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
@@ -278,7 +292,8 @@ class Store:
                                                  collabs.get(r["id"], []),
                                                  hist.get(r["id"], []),
                                                  kids.get(r["id"]),
-                                                 times.get(r["id"], []))
+                                                 times.get(r["id"], []),
+                                                 labels.get(r["id"], []))
             return out
 
     def get_task(self, tid):
@@ -355,6 +370,22 @@ class Store:
                     self.con.execute(
                         "INSERT INTO collaborator(record_id,person) VALUES(?,?)",
                         (tid, p))
+
+        # برچسب‌ها (labels) → جدول label_link (جایگزینیِ کامل وقتی داده شده)
+        if "labels" in d:
+            self.con.execute("DELETE FROM label_link WHERE record_id=?", (tid,))
+            seen = set()
+            for oid in (d.get("labels") or []):
+                try:
+                    oid = int(oid)
+                except Exception:
+                    continue
+                if oid in seen:
+                    continue
+                seen.add(oid)
+                self.con.execute(
+                    "INSERT INTO label_link(record_id,option_id) VALUES(?,?)",
+                    (tid, oid))
 
         # reminders (آرایه) → جدول reminder
         self.con.execute("DELETE FROM reminder WHERE record_id=?", (tid,))

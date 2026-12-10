@@ -378,3 +378,10 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 .timer-live.running{color:#9a6512;font-weight:600}
 .flowb.timerbtn{border-color:#4a6fa5;color:#33517d}
 .flowb.timerbtn.warn{border-color:#d08a2a;color:#9a6512}
+
+/* برچسب (لیبل رنگی) */
+.labelchips{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center}
+.lchip{display:inline-flex;align-items:center;gap:3px;font-size:11px;padding:1px 8px;border:1px solid #888;border-radius:10px;background:transparent}
+.lchip .lx{border:none;background:transparent;cursor:pointer;font-size:13px;line-height:1;padding:0 2px;color:inherit;opacity:.7}
+.lchip .lx:hover{opacity:1}
+.laddsel{font-size:11px;padding:1px 4px;border:1px dashed #aaa;border-radius:10px;background:transparent;color:#666}

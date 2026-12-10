@@ -1615,6 +1615,7 @@
                              + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
                              t.childOpen ? "warn" : "ok"));
     if((t.times || []).length) meta.appendChild(timerLiveSpan(t));
+    var _lc = labelChips(t); if(_lc.children.length) meta.appendChild(_lc);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -2192,6 +2193,56 @@
     if(to && to.trim()) flowDo(t.id, "reassign", {to: to.trim()});
   }
 
+  /* ---- برچسب (لیبل رنگی) ---- */
+  function labelOpts(){ return optActive("label"); }
+  function labelById(id){
+    var a = OPTIONS["label"] || [];
+    for(var i = 0; i < a.length; i++){ if(a[i].id === id) return a[i]; }
+    return null;
+  }
+  function setLabels(t, ids){
+    if(!guard()) return;
+    db.doc("tasks/" + t.id).update({labels: ids}).then(function(){ note(""); }, onWriteError);
+  }
+  function labelChips(t){
+    var box = document.createElement("span"); box.className = "labelchips";
+    (t.labels || []).forEach(function(id){
+      var o = labelById(id); if(!o) return;
+      var col = o.color || "#888";
+      var chip = document.createElement("span"); chip.className = "lchip";
+      chip.style.borderColor = col; chip.style.color = col;
+      chip.appendChild(document.createTextNode(o.label || o.value));
+      if(writable && canTouch(t)){
+        var x = document.createElement("button"); x.type = "button"; x.className = "lx";
+        x.textContent = "×"; x.title = "برداشتن برچسب";
+        x.addEventListener("click", function(){
+          setLabels(t, (t.labels || []).filter(function(i){ return i !== id; }));
+        });
+        chip.appendChild(x);
+      }
+      box.appendChild(chip);
+    });
+    if(writable && canTouch(t)){
+      var avail = labelOpts().filter(function(o){ return (t.labels || []).indexOf(o.id) < 0; });
+      if(avail.length){
+        var sel = document.createElement("select"); sel.className = "laddsel";
+        sel.setAttribute("aria-label", "افزودن برچسب");
+        var def = document.createElement("option"); def.value = ""; def.textContent = "＋برچسب";
+        sel.appendChild(def);
+        avail.forEach(function(o){
+          var op = document.createElement("option"); op.value = o.id; op.textContent = o.label || o.value;
+          sel.appendChild(op);
+        });
+        sel.addEventListener("change", function(){
+          if(sel.value) setLabels(t, (t.labels || []).concat([parseInt(sel.value, 10)]));
+        });
+        sel.addEventListener("mousedown", function(ev){ ev.stopPropagation(); });
+        box.appendChild(sel);
+      }
+    }
+    return box;
+  }
+
   /* ---- تایمر (کلاکیفای سبک) ---- */
   function nowSec(){ return Math.floor(Date.now() / 1000); }
   function fmtDur(s){
@@ -2358,6 +2409,7 @@
                              + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
                              t.childOpen ? "warn" : "ok"));
     if((t.times || []).length) meta.appendChild(timerLiveSpan(t));
+    var _lc = labelChips(t); if(_lc.children.length) meta.appendChild(_lc);
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -4968,7 +5020,10 @@
         history: Array.isArray(o.history) ? o.history : [],
         childTotal: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childTotal),
         childOpen: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childOpen),
-        times: Array.isArray(o.times) ? o.times : []
+        times: Array.isArray(o.times) ? o.times : [],
+        labels: Array.isArray(o.labels)
+          ? o.labels.map(function(x){ return parseInt(x,10); }).filter(function(n){ return isFinite(n); })
+          : []
       };
     });
     var sig = JSON.stringify(next);

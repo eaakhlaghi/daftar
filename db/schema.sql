@@ -195,6 +195,8 @@ CREATE TABLE IF NOT EXISTS option (
   flag    TEXT               -- پرچم نقش گزینه، مثل 'done' برای مرحلهٔ پایانی
 );
 CREATE INDEX IF NOT EXISTS ix_option_set ON option(set_key, active);
+-- مجموعهٔ «برچسب» همیشه موجود باشد تا ویرایشگر و انتخابگر آن را ببینند
+INSERT OR IGNORE INTO option_set(key, title) VALUES ('label', 'برچسب‌ها');
 
 -- ---------------------------------------------------------------------
 -- ۶) فیلدهای سفارشی per-type/پروژه (ایدهٔ ورکت: بودجه، شماره سفارش ...)

@@ -58,6 +58,7 @@ TASK_COLS = [
     ("createdAt",   "created_raw",  "text"),
     ("doneAt",      "done_at",      "text"),
     ("isPrivate",   "is_private",   "int"),
+    ("parentId",    "parent_id",    "idnull"),
 ]
 
 # ستون‌هایی که این لایه ممکن است لازم باشد روی دیتابیسِ موجود هم تضمین کند
@@ -141,7 +142,8 @@ class Store:
             return v
 
     # ---------------------------------------------------------------- کارها
-    def _row_to_task(self, r, reminders, note, collaborators=None, history=None):
+    def _row_to_task(self, r, reminders, note, collaborators=None, history=None,
+                     childcounts=None):
         """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
         def num(v, d=0):
             try:
@@ -195,6 +197,8 @@ class Store:
             "seenByAssigner": 0 if r["seen_by_assigner"] == 0 else 1,
             "parentId":    r["parent_id"] or "",
             "history":     history or [],
+            "childTotal":  (childcounts or {}).get("total", 0),
+            "childOpen":   (childcounts or {}).get("open", 0),
         }
 
     def _reminders_of(self, record_ids):
@@ -264,12 +268,14 @@ class Store:
             notes = self._notes_of(ids)
             collabs = self._collabs_of(ids)
             hist = self._history_of(ids)
+            kids = self._child_counts(ids)
             out = {}
             for r in rows:
                 out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
                                                  notes.get(r["id"], ""),
                                                  collabs.get(r["id"], []),
-                                                 hist.get(r["id"], []))
+                                                 hist.get(r["id"], []),
+                                                 kids.get(r["id"]))
             return out
 
     def get_task(self, tid):
@@ -293,6 +299,8 @@ class Store:
                 return None
         if kind == "json":
             return json.dumps(v if v is not None else [], ensure_ascii=False)
+        if kind == "idnull":
+            return (str(v).strip() or None)
         return str(v)
 
     def _write_task(self, tid, d, actor, now):
@@ -400,6 +408,11 @@ class Store:
                     merged.pop(k, None)
                 else:
                     merged[k] = val
+            # گاردِ بسته‌شدن زنجیره‌ای: بستن از راه ویرایش/تیک هم تا زیرتسکِ باز هست ممکن نیست
+            was_closed = self._is_closed(cur.get("progress", ""), cur.get("doneAt", ""))
+            now_closed = self._is_closed(merged.get("progress", ""), merged.get("doneAt", ""))
+            if now_closed and not was_closed and self._open_children_count(tid) > 0:
+                raise ValueError("تا همهٔ زیرتسک‌ها بسته نشوند، این کار بسته نمی‌شود.")
             now = int(time.time())
             self._write_task(tid, merged, actor, now)
             # لاگِ تغییرِ دارنده/مرحله که از راه ویرایشِ عادی انجام شود
@@ -435,6 +448,35 @@ class Store:
                     "field": r["field"] or "", "from": r["from_val"] or "",
                     "to": r["to_val"] or "", "at": r["at"] or 0})
         return out
+
+    # ---- زیرتسک درختی + بسته‌شدن زنجیره‌ای -------------------------------
+    @staticmethod
+    def _is_closed(progress, done_at):
+        return (progress == DONE_STAGE) or (done_at not in (None, ""))
+
+    def _child_counts(self, record_ids):
+        """record_id → {'total':n, 'open':m} بر پایهٔ زیرتسک‌های فعال."""
+        out = {rid: {"total": 0, "open": 0} for rid in record_ids}
+        for r in self.con.execute(
+                "SELECT t.parent_id AS pid, t.progress AS pg, t.done_at AS da "
+                "FROM task t JOIN record r ON r.id=t.id "
+                "WHERE r.active=1 AND IFNULL(t.parent_id,'')<>''").fetchall():
+            pid = r["pid"]
+            if pid in out:
+                out[pid]["total"] += 1
+                if not self._is_closed(r["pg"], r["da"]):
+                    out[pid]["open"] += 1
+        return out
+
+    def _open_children_count(self, tid):
+        n = 0
+        for r in self.con.execute(
+                "SELECT t.progress AS pg, t.done_at AS da FROM task t "
+                "JOIN record r ON r.id=t.id WHERE r.active=1 AND t.parent_id=?",
+                (tid,)).fetchall():
+            if not self._is_closed(r["pg"], r["da"]):
+                n += 1
+        return n
 
     # مراحلِ گردش‌کار (قابل‌ویرایش در option؛ این‌ها پیش‌فرض‌اند)
     STAGE_START = "در حال انجام"
@@ -487,6 +529,8 @@ class Store:
                 set_prog(self.STAGE_APPROVE)
                 self._audit(tid, actor, "transition", "progress", prog, self.STAGE_APPROVE, now)
             elif action == "close":
+                if self._open_children_count(tid) > 0:
+                    raise ValueError("تا همهٔ زیرتسک‌ها بسته نشوند، این کار بسته نمی‌شود.")
                 set_prog(DONE_STAGE)
                 d = str(data.get("date") or "")
                 if d:

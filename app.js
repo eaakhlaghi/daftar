@@ -1460,7 +1460,8 @@
       var cb = document.createElement("input");
       cb.type="checkbox"; cb.className="cb";
       cb.setAttribute("aria-label","انجام شد");
-      cb.disabled = !writable || !canTouch(t);
+      cb.disabled = !writable || !canTouch(t) || t.childOpen > 0;
+    if(t.childOpen > 0) cb.title = "ابتدا زیرتسک‌های باز را ببندید";
       cb.addEventListener("change", function(){ toggleTask(t, cb.checked, cb); });
       li.appendChild(cb);
 
@@ -1552,7 +1553,8 @@
     cb.type="checkbox"; cb.className="cb";
     cb.checked = t.status === "done";
     cb.setAttribute("aria-label","انجام شد");
-    cb.disabled = !writable || !canTouch(t);
+    cb.disabled = !writable || !canTouch(t) || t.childOpen > 0;
+    if(t.childOpen > 0) cb.title = "ابتدا زیرتسک‌های باز را ببندید";
     cb.addEventListener("change", function(){ toggleTask(t, cb.checked, cb); });
     li.appendChild(cb);
 
@@ -1608,6 +1610,10 @@
     if(t.returned)
       meta.appendChild(badge(t.seenByAssigner ? "برگشت‌خورده"
                              : "برگشت‌خورده — منتظر ارجاع‌دهنده", "warn"));
+    if(t.childTotal)
+      meta.appendChild(badge(toFa(t.childTotal) + " زیرتسک"
+                             + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
+                             t.childOpen ? "warn" : "ok"));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -2194,7 +2200,8 @@
       var b = document.createElement("button"); b.type = "button";
       b.className = "chip flowb " + (cls || ""); b.textContent = label;
       b.addEventListener("click", function(){
-        if(action === "reassign") flowReassign(t);
+        if(action === "subtask") addSubtask(t);
+        else if(action === "reassign") flowReassign(t);
         else flowDo(t.id, action, extra);
       });
       return b;
@@ -2208,9 +2215,12 @@
     if(iAssign){
       if(t.returned && !t.seenByAssigner) box.appendChild(mk("رسیدگی کردم", "seen", null, "ok"));
       if(prog === "منتظر بررسی") box.appendChild(mk("تأیید", "approve", null, "ok"));
-      box.appendChild(mk("بستن", "close", {date: todayISO()}, "ok"));
+      var closeBtn = mk("بستن", "close", {date: todayISO()}, "ok");
+      if(t.childOpen){ closeBtn.disabled = true; closeBtn.title = "ابتدا زیرتسک‌های باز را ببندید"; }
+      box.appendChild(closeBtn);
       if(!mine) box.appendChild(mk("ارجاع به…", "reassign"));
     }
+    box.appendChild(mk("＋ زیرتسک", "subtask"));
     return box;
   }
 
@@ -2247,7 +2257,8 @@
     cb.type="checkbox"; cb.className="cb";
     cb.checked = t.status === "done";
     cb.setAttribute("aria-label","انجام شد");
-    cb.disabled = !writable || !canTouch(t);
+    cb.disabled = !writable || !canTouch(t) || t.childOpen > 0;
+    if(t.childOpen > 0) cb.title = "ابتدا زیرتسک‌های باز را ببندید";
     cb.addEventListener("change", function(){ toggleTask(t, cb.checked, cb); });
     c.appendChild(cb);
 
@@ -2298,6 +2309,10 @@
     if(t.returned)
       meta.appendChild(badge(t.seenByAssigner ? "برگشت‌خورده"
                              : "برگشت‌خورده — منتظر ارجاع‌دهنده", "warn"));
+    if(t.childTotal)
+      meta.appendChild(badge(toFa(t.childTotal) + " زیرتسک"
+                             + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
+                             t.childOpen ? "warn" : "ok"));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -2720,7 +2735,8 @@
       var cb = document.createElement("input");
       cb.type = "checkbox"; cb.checked = t.status === "done";
       cb.setAttribute("aria-label","انجام شد");
-      cb.disabled = !writable || !canTouch(t);
+      cb.disabled = !writable || !canTouch(t) || t.childOpen > 0;
+    if(t.childOpen > 0) cb.title = "ابتدا زیرتسک‌های باز را ببندید";
       cb.addEventListener("change", function(){ toggleTask(t, cb.checked, cb); });
       cell(cb, "num");
 
@@ -3612,6 +3628,18 @@
   function addTask(data){
     if(!guard()) return;
     db.collection("tasks").add(data).then(function(){ note(""); rememberPerson(data.person); }, onWriteError);
+  }
+  function addSubtask(t){
+    if(!guard()) return;
+    var title = prompt("عنوانِ زیرتسکِ «" + (t.title || "") + "»:", "");
+    if(!title || !title.trim()) return;
+    addTask({
+      title: title.trim(), area: t.area || "", sub: t.sub || "",
+      person: t.person || "", assigner: ME.name, project: t.project || "",
+      priority: "متوسط", size: "متوسط", pct: 0, progress: "شروع‌نشده",
+      num: nextNum(), parentId: t.id, status: "open",
+      createdAt: new Date().toISOString()
+    });
   }
   function toggleTask(t, done, cb){
     if(!guard()){ cb.checked = !done; return; }
@@ -4879,7 +4907,9 @@
         returned: o.returned ? 1 : 0,
         seenByAssigner: (o.seenByAssigner === 0) ? 0 : 1,
         parentId: o.parentId || "",
-        history: Array.isArray(o.history) ? o.history : []
+        history: Array.isArray(o.history) ? o.history : [],
+        childTotal: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childTotal),
+        childOpen: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childOpen)
       };
     });
     var sig = JSON.stringify(next);

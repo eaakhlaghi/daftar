@@ -143,7 +143,7 @@ class Store:
 
     # ---------------------------------------------------------------- کارها
     def _row_to_task(self, r, reminders, note, collaborators=None, history=None,
-                     childcounts=None):
+                     childcounts=None, times=None):
         """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
         def num(v, d=0):
             try:
@@ -199,6 +199,7 @@ class Store:
             "history":     history or [],
             "childTotal":  (childcounts or {}).get("total", 0),
             "childOpen":   (childcounts or {}).get("open", 0),
+            "times":       times or [],
         }
 
     def _reminders_of(self, record_ids):
@@ -269,13 +270,15 @@ class Store:
             collabs = self._collabs_of(ids)
             hist = self._history_of(ids)
             kids = self._child_counts(ids)
+            times = self._times_of(ids)
             out = {}
             for r in rows:
                 out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
                                                  notes.get(r["id"], ""),
                                                  collabs.get(r["id"], []),
                                                  hist.get(r["id"], []),
-                                                 kids.get(r["id"]))
+                                                 kids.get(r["id"]),
+                                                 times.get(r["id"], []))
             return out
 
     def get_task(self, tid):
@@ -477,6 +480,78 @@ class Store:
             if not self._is_closed(r["pg"], r["da"]):
                 n += 1
         return n
+
+    # ---- تایمر (کلاکیفای سبک) -------------------------------------------
+    def _times_of(self, record_ids):
+        """record_id → آرایهٔ رکوردهای زمان (قدیم به جدید)."""
+        out = {rid: [] for rid in record_ids}
+        for r in self.con.execute(
+                "SELECT id,record_id,person,started_at,stopped_at,seconds,note "
+                "FROM time_entry ORDER BY id").fetchall():
+            if r["record_id"] in out:
+                out[r["record_id"]].append({
+                    "id": r["id"], "person": r["person"] or "",
+                    "start": r["started_at"] or 0, "stop": r["stopped_at"] or 0,
+                    "seconds": (r["seconds"] if r["seconds"] is not None else 0),
+                    "running": 1 if r["stopped_at"] is None else 0,
+                    "note": r["note"] or ""})
+        return out
+
+    def timer_write(self, action, tid, person, data):
+        """تایمرِ یک شخص. action ∈ start|stop|edit|delete.
+        هر لحظه فقط یک تایمرِ روشن برای هر شخص (استارت، بقیه را می‌بندد)."""
+        data = data or {}
+        with self.lock:
+            now = int(time.time())
+            if action == "start":
+                for r in self.con.execute(
+                        "SELECT id,started_at FROM time_entry "
+                        "WHERE person=? AND stopped_at IS NULL", (person,)).fetchall():
+                    self.con.execute(
+                        "UPDATE time_entry SET stopped_at=?, seconds=? WHERE id=?",
+                        (now, max(0, now - (r["started_at"] or now)), r["id"]))
+                self.con.execute(
+                    "INSERT INTO time_entry(record_id,person,started_at,stopped_at) "
+                    "VALUES(?,?,?,NULL)", (tid, person, now))
+            elif action == "stop":
+                r = self.con.execute(
+                    "SELECT id,started_at FROM time_entry WHERE record_id=? AND person=? "
+                    "AND stopped_at IS NULL ORDER BY id DESC LIMIT 1",
+                    (tid, person)).fetchone()
+                if r:
+                    self.con.execute(
+                        "UPDATE time_entry SET stopped_at=?, seconds=? WHERE id=?",
+                        (now, max(0, now - (r["started_at"] or now)), r["id"]))
+            elif action == "edit":
+                eid = data.get("id")
+                r = self.con.execute(
+                    "SELECT person FROM time_entry WHERE id=?", (eid,)).fetchone()
+                if not r or r["person"] != person:
+                    raise ValueError("فقط زمانِ خودتان را ویرایش می‌کنید.")
+                if data.get("seconds") is not None:
+                    try:
+                        secs = max(0, int(data.get("seconds")))
+                    except Exception:
+                        secs = 0
+                    self.con.execute(
+                        "UPDATE time_entry SET seconds=?, stopped_at=COALESCE(stopped_at,?),"
+                        " edited_by=? WHERE id=?", (secs, now, person, eid))
+                if "note" in data:
+                    self.con.execute(
+                        "UPDATE time_entry SET note=?, edited_by=? WHERE id=?",
+                        (str(data.get("note") or ""), person, eid))
+            elif action == "delete":
+                eid = data.get("id")
+                r = self.con.execute(
+                    "SELECT person FROM time_entry WHERE id=?", (eid,)).fetchone()
+                if not r or r["person"] != person:
+                    raise ValueError("فقط زمانِ خودتان را حذف می‌کنید.")
+                self.con.execute("DELETE FROM time_entry WHERE id=?", (eid,))
+            else:
+                raise ValueError("عملِ تایمرِ نامعتبر: %s" % action)
+            v = self._bump()
+            self.con.commit()
+            return v
 
     # مراحلِ گردش‌کار (قابل‌ویرایش در option؛ این‌ها پیش‌فرض‌اند)
     STAGE_START = "در حال انجام"

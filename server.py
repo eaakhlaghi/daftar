@@ -240,6 +240,16 @@ def may_write(u, op, path, data):
             return False, None, "گذارِ نامعتبر."
         return True, data, ""
 
+    # تایمرِ شخصی (timer/<tid>): هر کس تایمرِ خودش روی کاری که می‌بیند
+    if path.startswith("timer/"):
+        tmid = path.split("/", 1)[1]
+        tmcur = store.get_task(tmid)
+        if tmcur is None:
+            return False, None, "کار یافت نشد."
+        if not can_see(u, tmcur):
+            return False, None, "این کار در دسترس شما نیست."
+        return True, data, ""
+
     if not path.startswith("tasks/"):
         return False, None, "مسیر ناشناخته."
 
@@ -662,20 +672,21 @@ class H(BaseHTTPRequestHandler):
                 is_unit = path.startswith("unit/")
                 is_umem = path.startswith("umember/")
                 is_flow = path.startswith("flow/")
+                is_timer = path.startswith("timer/")
                 if is_opt:
                     valid_ops = ("add", "update", "delete", "reorder")
                 elif is_unit:
                     valid_ops = ("add", "rename", "move", "delete", "reorder")
                 elif is_umem:
                     valid_ops = ("set", "remove")
-                elif is_flow:
+                elif is_flow or is_timer:
                     valid_ops = ("do",)
                 else:
                     valid_ops = ("set", "update", "delete")
                 if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
                 if not (path.startswith("tasks/") or path.startswith("config/")
-                        or is_opt or is_unit or is_umem or is_flow):
+                        or is_opt or is_unit or is_umem or is_flow or is_timer):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -702,6 +713,10 @@ class H(BaseHTTPRequestHandler):
                     elif kind == "flow":
                         v = store.task_transition(
                             key, (data or {}).get("action", ""), u.get("name", ""),
+                            data or {})
+                    elif kind == "timer":
+                        v = store.timer_write(
+                            (data or {}).get("action", ""), key, u.get("name", ""),
                             data or {})
                     else:
                         if op == "delete":

@@ -1614,6 +1614,7 @@
       meta.appendChild(badge(toFa(t.childTotal) + " زیرتسک"
                              + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
                              t.childOpen ? "warn" : "ok"));
+    if((t.times || []).length) meta.appendChild(timerLiveSpan(t));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -2190,6 +2191,43 @@
     var to = prompt("ارجاعِ «" + (t.title || "") + "» به چه کسی؟", "");
     if(to && to.trim()) flowDo(t.id, "reassign", {to: to.trim()});
   }
+
+  /* ---- تایمر (کلاکیفای سبک) ---- */
+  function nowSec(){ return Math.floor(Date.now() / 1000); }
+  function fmtDur(s){
+    s = Math.max(0, Math.round(s));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    if(h) return toFa(h) + ":" + toFa(m < 10 ? "0" + m : m);
+    if(m) return toFa(m) + " دقیقه";
+    return toFa(s) + " ثانیه";
+  }
+  function timerDo(id, action, extra){
+    if(!guard()) return;
+    var d = {action: action};
+    if(extra) for(var k in extra) d[k] = extra[k];
+    return db.batch([{op:"do", path:"timer/" + id, data:d}]).then(function(){ note(""); }, onWriteError);
+  }
+  function timeBase(t){
+    // مجموعِ ثانیه‌های متوقف‌شده + فهرست استارت‌های در حال اجرا (برای شمارشِ زنده)
+    var stopped = 0, starts = [], mineRunning = false;
+    (t.times || []).forEach(function(e){
+      if(e.running){ starts.push(e.start); if(e.person === ME.name) mineRunning = true; }
+      else stopped += (e.seconds || 0);
+    });
+    return {stopped: stopped, starts: starts, mineRunning: mineRunning,
+            hasAny: (t.times || []).length > 0};
+  }
+  function timerLiveSpan(t){
+    var tb = timeBase(t);
+    var span = document.createElement("span");
+    span.className = "timer-live" + (tb.starts.length ? " running" : "");
+    span.setAttribute("data-base", tb.stopped);
+    span.setAttribute("data-starts", JSON.stringify(tb.starts));
+    var live = tb.stopped + tb.starts.reduce(function(a, s){ return a + (nowSec() - s); }, 0);
+    span.textContent = "⏱ " + fmtDur(live);
+    span.title = "زمانِ صرف‌شده روی این کار";
+    return span;
+  }
   function flowButtons(t){
     var box = document.createElement("div"); box.className = "flowbtns";
     if(t.status === "done") return box;
@@ -2220,6 +2258,12 @@
       box.appendChild(closeBtn);
       if(!mine) box.appendChild(mk("ارجاع به…", "reassign"));
     }
+    var tb0 = timeBase(t);
+    var tbtn = document.createElement("button"); tbtn.type = "button";
+    tbtn.className = "chip flowb timerbtn " + (tb0.mineRunning ? "warn" : "");
+    tbtn.textContent = tb0.mineRunning ? "⏱ توقفِ تایمر" : "⏱ تایمر";
+    tbtn.addEventListener("click", function(){ timerDo(t.id, tb0.mineRunning ? "stop" : "start"); });
+    box.appendChild(tbtn);
     box.appendChild(mk("＋ زیرتسک", "subtask"));
     return box;
   }
@@ -2313,6 +2357,7 @@
       meta.appendChild(badge(toFa(t.childTotal) + " زیرتسک"
                              + (t.childOpen ? " · " + toFa(t.childOpen) + " باز" : ""),
                              t.childOpen ? "warn" : "ok"));
+    if((t.times || []).length) meta.appendChild(timerLiveSpan(t));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
@@ -4627,6 +4672,19 @@
     var az = $("addzone");
     TOOLPANELS.forEach(function(p){ var el=$(p[1]); if(el && az && el.parentNode !== az) az.appendChild(el); });
   })();
+
+  /* شمارشِ زندهٔ تایمرهای روشن — هر ثانیه بدون رندرِ دوباره */
+  setInterval(function(){
+    var now = Math.floor(Date.now() / 1000);
+    var els = document.querySelectorAll(".timer-live.running");
+    for(var i = 0; i < els.length; i++){
+      var el = els[i], base = Number(el.getAttribute("data-base")) || 0, starts = [];
+      try { starts = JSON.parse(el.getAttribute("data-starts") || "[]"); } catch(e){}
+      var live = base;
+      for(var j = 0; j < starts.length; j++) live += (now - starts[j]);
+      el.textContent = "⏱ " + fmtDur(live);
+    }
+  }, 1000);
   function closeToolPanels(except){
     TOOLPANELS.forEach(function(p){
       var el = $(p[1]), btn = $(p[0]);
@@ -4909,7 +4967,8 @@
         parentId: o.parentId || "",
         history: Array.isArray(o.history) ? o.history : [],
         childTotal: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childTotal),
-        childOpen: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childOpen)
+        childOpen: (function(v){ var n=parseInt(v,10); return isFinite(n)&&n>0?n:0; })(o.childOpen),
+        times: Array.isArray(o.times) ? o.times : []
       };
     });
     var sig = JSON.stringify(next);

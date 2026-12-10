@@ -312,7 +312,7 @@
   function resetPass(name, btn){
     if(!isOwner()) return;
     confirmable(btn, "مطمئنید؟", function(){
-      fetch("api/users", {
+      fetch(withSid("api/users"), {
         method:"POST", credentials:"same-origin",
         headers:{"Content-Type":"application/json"},
         body: JSON.stringify({op:"resetpass", name:name})
@@ -332,7 +332,7 @@
   function setLogin(name, on, el){
     if(!isOwner()) return;
     if(el) el.disabled = true;
-    fetch("api/users", {
+    fetch(withSid("api/users"), {
       method:"POST", credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({op: on ? "add" : "remove", name: name})
@@ -4725,6 +4725,19 @@
     TOOLPANELS.forEach(function(p){ var el=$(p[1]); if(el && az && el.parentNode !== az) az.appendChild(el); });
   })();
 
+  /* خروجِ per-window: نشستِ همین پنجره (sid) بسته می‌شود و sessionStorage پاک */
+  (function wireLogout(){
+    var links = document.querySelectorAll('a[href="logout"], a[href="./logout"]');
+    for(var i = 0; i < links.length; i++){
+      links[i].addEventListener("click", function(ev){
+        ev.preventDefault();
+        var sid = getSid();
+        try { sessionStorage.removeItem("sid"); } catch(e){}
+        location.href = "logout" + (sid ? ("?sid=" + encodeURIComponent(sid)) : "");
+      });
+    }
+  })();
+
   /* شمارشِ زندهٔ تایمرهای روشن — هر ثانیه بدون رندرِ دوباره */
   setInterval(function(){
     var now = Math.floor(Date.now() / 1000);
@@ -4862,15 +4875,33 @@
   };
   $("x-export").hidden = false;
 
+  /* هویتِ per-window: سرور شناسهٔ نشستِ همین صفحه را در window.__SID__ تزریق می‌کند
+     (کوکیِ نشست HttpOnly است). هر پنجره آن را در sessionStorage نگه می‌دارد و با هر
+     درخواستِ API می‌فرستد؛ پس دو پنجره روی یک مرورگر دو هویت دارند. */
+  (function initSid(){
+    var pageSid = (typeof window.__SID__ === "string") ? window.__SID__ : "";
+    var urlHasK = /[?&]k=/.test(location.search);
+    var stored = "";
+    try { stored = sessionStorage.getItem("sid") || ""; } catch(e){}
+    if((urlHasK || !stored) && pageSid){
+      try { sessionStorage.setItem("sid", pageSid); } catch(e){}
+    }
+  })();
+  function getSid(){ try { return sessionStorage.getItem("sid") || ""; } catch(e){ return ""; } }
+  function withSid(url){
+    var sid = getSid();
+    if(!sid) return url;
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "sid=" + encodeURIComponent(sid);
+  }
   function apiGet(url){
-    return fetch(url, {credentials:"same-origin"}).then(function(r){
+    return fetch(withSid(url), {credentials:"same-origin"}).then(function(r){
       if(r.status === 401 || r.status === 403) throw new Error("unauthorized");
       if(!r.ok) throw new Error("http " + r.status);
       return r.json();
     });
   }
   function apiWrite(ops){
-    return fetch("api/write", {
+    return fetch(withSid("api/write"), {
       method:"POST", credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ops: ops})

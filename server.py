@@ -511,6 +511,15 @@ class H(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _api_user(self, q):
+        """کاربرِ یک درخواست API — هویتِ per-window: شناسهٔ نشست از پارامترِ
+        sid (که هر پنجره در sessionStorage نگه می‌دارد) بر کوکیِ سراسری ترجیح
+        دارد؛ اگر sid نبود، به کوکیِ s برمی‌گردیم."""
+        sid = (q.get("sid") or [""])[0]
+        if not sid:
+            sid = self._cookie("s")
+        return session_user(sid)
+
     def _who(self, q):
         """(کاربر, وضعیت) — وضعیت: ok | need_pass | set_pass | none
 
@@ -582,6 +591,14 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 return self._send(500, "index.html پیدا نشد.",
                                   "text/plain; charset=utf-8")
+            # هویتِ per-window: شناسهٔ نشستِ همین صفحه را تزریق کن (کوکی HttpOnly
+            # است و JS نمی‌تواند بخواندش؛ هر پنجره این را در sessionStorage نگه می‌دارد).
+            inject = ("<script>window.__SID__=%s;</script>"
+                      % json.dumps(self._cookie("s"))).encode("utf-8")
+            if b"</head>" in body:
+                body = body.replace(b"</head>", inject + b"</head>", 1)
+            else:
+                body = inject + body
             extra = []
             if tok:
                 extra.append(("Set-Cookie",
@@ -603,18 +620,25 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, body, ctype)
 
         if p.path == "/logout":
-            sid = self._cookie("s")
+            # per-window: اگر sid داده شده، همان نشستِ پنجره بسته می‌شود؛ کوکیِ
+            # سراسری فقط وقتی پاک می‌شود که همان نشستِ کوکی باشد (پنجره‌های دیگر دست‌نخورده).
+            sidp = (q.get("sid") or [""])[0]
+            cookie_sid = self._cookie("s")
+            sid = sidp or cookie_sid
             store.drop_session(sid)
+            extra = []
+            if (not sidp) or (sidp == cookie_sid):
+                extra = [("Set-Cookie", "s=; Path=/; Max-Age=0; SameSite=Lax")]
             return self._send(200,
                 "<!doctype html><html lang=fa dir=rtl><meta charset=utf-8>" + FONT_LINK +
                 "<body style='font-family:" + FONT_FAM + ";"
                 "direction:rtl;text-align:center;padding:60px'><h2>از حساب بیرون آمدید</h2>"
                 "<p>برای ورود دوباره، لینک شخصی خودتان را باز کنید.</p>",
-                "text/html; charset=utf-8",
-                [("Set-Cookie", "s=; Path=/; Max-Age=0; SameSite=Lax")])
+                "text/html; charset=utf-8", extra)
 
         if p.path == "/api/state":
-            if not self._api_ok(u, how):
+            u = self._api_user(q)
+            if not u:
                 return self._json(401, {"error": "unauthorized"})
             since = 0
             try:
@@ -642,7 +666,8 @@ class H(BaseHTTPRequestHandler):
         u, how = self._who(q)
         if p.path == "/api/login":
             return self._login(q, u, how)
-        if not self._api_ok(u, how):
+        u = self._api_user(q)                 # هویتِ per-window (sid بر کوکی ترجیح دارد)
+        if not u:
             return self._json(401, {"error": "unauthorized"})
         if p.path not in ("/api/write", "/api/users"):
             return self._send(404, "not found", "text/plain; charset=utf-8")

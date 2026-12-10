@@ -1185,6 +1185,7 @@
     ["due","نزدیک‌ترین مهلت"],
     ["pct","کم‌ترین پیشرفت"],
     ["person","ارجاع‌شونده"],
+    ["assigner","ارجاع‌دهنده"],
     ["project","پروژه"],
     ["num","شمارهٔ تسک"],
     ["area","حوزه"],
@@ -1224,6 +1225,12 @@
       if(!pa && pb) return 1;
       if(!pb && pa) return -1;
       if(pa !== pb) return pa.localeCompare(pb,"fa");
+    }
+    else if(sortKey === "assigner"){
+      var aa = a.assigner || "", ab = b.assigner || "";
+      if(!aa && ab) return 1;
+      if(!ab && aa) return -1;
+      if(aa !== ab) return aa.localeCompare(ab,"fa");
     }
     else if(sortKey === "num"){
       var na = a.num || 0, nb = b.num || 0;
@@ -1598,9 +1605,17 @@
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
     meta.appendChild(labelled("ارجاع‌شونده", cellPerson(t)));
     addRoleMeta(meta, t);
+    if(t.returned)
+      meta.appendChild(badge(t.seenByAssigner ? "برگشت‌خورده"
+                             : "برگشت‌خورده — منتظر ارجاع‌دهنده", "warn"));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
+
+    if(writable){
+      var fb = flowButtons(t);
+      if(fb.children.length) body.appendChild(fb);
+    }
 
     if(t.note){
       var n = document.createElement("div");
@@ -2143,6 +2158,62 @@
     n.title = "شمارهٔ تسک";
     return n;
   }
+  function taskStatusLabel(t){
+    if(t.status === "done") return "انجام‌شده";
+    if(t.returned) return "برگشت‌خورده";
+    var p = t.progress || "";
+    if(p === "در حال انجام") return "در حال انجام";
+    if(p === "منتظر بررسی") return "منتظر بررسی";
+    if(p === "تأیید") return "تأیید";
+    return "ارجاع‌شده";
+  }
+  function statusBadge(t){
+    var kind = t.status === "done" ? "ok"
+             : t.returned ? "warn"
+             : (t.progress === "منتظر بررسی" || t.progress === "تأیید") ? "accent"
+             : null;
+    return badge(taskStatusLabel(t), kind);
+  }
+  function flowDo(id, action, extra){
+    if(!guard()) return;
+    var d = {action: action};
+    if(extra) for(var k in extra) d[k] = extra[k];
+    return db.batch([{op:"do", path:"flow/" + id, data:d}]).then(function(){ note(""); }, onWriteError);
+  }
+  function flowReassign(t){
+    var to = prompt("ارجاعِ «" + (t.title || "") + "» به چه کسی؟", "");
+    if(to && to.trim()) flowDo(t.id, "reassign", {to: to.trim()});
+  }
+  function flowButtons(t){
+    var box = document.createElement("div"); box.className = "flowbtns";
+    if(t.status === "done") return box;
+    var mine = t.person === ME.name;
+    var iAssign = (t.assigner && t.assigner === ME.name) || canEditAll();
+    var prog = t.progress || "";
+    function mk(label, action, extra, cls){
+      var b = document.createElement("button"); b.type = "button";
+      b.className = "chip flowb " + (cls || ""); b.textContent = label;
+      b.addEventListener("click", function(){
+        if(action === "reassign") flowReassign(t);
+        else flowDo(t.id, action, extra);
+      });
+      return b;
+    }
+    if(mine){
+      if(prog === "شروع‌نشده" || t.returned) box.appendChild(mk("شروع", "start"));
+      if(prog === "در حال انجام") box.appendChild(mk("اعلام انجام", "done"));
+      if(t.assigner && !t.returned) box.appendChild(mk("برگرداندن", "return", null, "warn"));
+      box.appendChild(mk("ارجاع به…", "reassign"));
+    }
+    if(iAssign){
+      if(t.returned && !t.seenByAssigner) box.appendChild(mk("رسیدگی کردم", "seen", null, "ok"));
+      if(prog === "منتظر بررسی") box.appendChild(mk("تأیید", "approve", null, "ok"));
+      box.appendChild(mk("بستن", "close", {date: todayISO()}, "ok"));
+      if(!mine) box.appendChild(mk("ارجاع به…", "reassign"));
+    }
+    return box;
+  }
+
   function cardFor(t){
     if(editingId === t.id){
       var holder = document.createElement("ul");
@@ -2224,9 +2295,17 @@
     if(t.repeat) meta.appendChild(badge("تکرار " + repeatText(t), "accent"));
     meta.appendChild(labelled("ارجاع‌شونده", cellPerson(t)));
     addRoleMeta(meta, t);
+    if(t.returned)
+      meta.appendChild(badge(t.seenByAssigner ? "برگشت‌خورده"
+                             : "برگشت‌خورده — منتظر ارجاع‌دهنده", "warn"));
     if(filter.area === "all") meta.appendChild(labelled("حوزه", cellArea(t)));
     meta.appendChild(labelled("واحد", cellSub(t)));
     if(meta.children.length) body.appendChild(meta);
+
+    if(writable){
+      var fb = flowButtons(t);
+      if(fb.children.length) body.appendChild(fb);
+    }
 
     if(t.note){
       var n = document.createElement("div");
@@ -2426,6 +2505,8 @@
     {label:"حوزه",     sort:"area",     cls:"",    key:"area",  w:140},
     {label:"واحد",  sort:"sub",      cls:"",    key:"sub",   w:170},
     {label:"ارجاع‌شونده", sort:"person",   cls:"",    key:"who",   w:120},
+    {label:"ارجاع‌دهنده", sort:"assigner", cls:"",    key:"from",  w:120},
+    {label:"وضعیت",    sort:"status",   cls:"",    key:"vstat", w:130},
     {label:"مهلت",     sort:"due",      cls:"num", key:"due",   w:110},
     {label:"حجم",      sort:"load",     cls:"",    key:"size",  w:120},
     {label:"پیشرفت",   sort:"pct",      cls:"num", key:"pct",   w:130},
@@ -2467,6 +2548,8 @@
       case "area":  return t.area || "";
       case "sub":   return t.sub || "";
       case "who":   return t.person || "";
+      case "from":  return t.assigner || "";
+      case "vstat": return taskStatusLabel(t);
       case "due":   return t.due ? fmtShort(t.due) : "";
       case "size":  return sizeOf(t);
       case "pct":   return pctOf(t) + "٪ " + (t.progress || "");
@@ -2653,6 +2736,8 @@
       cell(cellArea(t));
       cell(cellSub(t));
       cell(cellPerson(t));
+      cell(t.assigner || "—");
+      cell(statusBadge(t));
       cell(t.status === "done"
         ? (t.due ? fmtShort(t.due) : "—")
         : labelled("", cellDue(t), t.due ? dueClass(t) : null), "num");
@@ -4790,7 +4875,11 @@
         repeatLeft: (function(v){ var n=parseInt(v,10); return isFinite(n)?n:null; })(o.repeatLeft),
         repeatUntil: o.repeatUntil || "",
         status: stageStatus(stg),
-        doneAt:o.doneAt||"", note:o.note||"", createdAt:o.createdAt||""
+        doneAt:o.doneAt||"", note:o.note||"", createdAt:o.createdAt||"",
+        returned: o.returned ? 1 : 0,
+        seenByAssigner: (o.seenByAssigner === 0) ? 0 : 1,
+        parentId: o.parentId || "",
+        history: Array.isArray(o.history) ? o.history : []
       };
     });
     var sig = JSON.stringify(next);

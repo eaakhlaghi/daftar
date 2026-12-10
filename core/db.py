@@ -141,7 +141,7 @@ class Store:
             return v
 
     # ---------------------------------------------------------------- کارها
-    def _row_to_task(self, r, reminders, note, collaborators=None):
+    def _row_to_task(self, r, reminders, note, collaborators=None, history=None):
         """ردیف پیوستهٔ record+task → دیکشنریِ دقیقِ shapeِ app.js."""
         def num(v, d=0):
             try:
@@ -191,6 +191,10 @@ class Store:
             "doneAt":      done_at,
             "note":        note,
             "createdAt":   r["created_raw"] or "",
+            "returned":       1 if r["returned"] else 0,
+            "seenByAssigner": 0 if r["seen_by_assigner"] == 0 else 1,
+            "parentId":    r["parent_id"] or "",
+            "history":     history or [],
         }
 
     def _reminders_of(self, record_ids):
@@ -251,18 +255,21 @@ class Store:
                 "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,"
                 "t.repeat,t.repeat_every,t.repeat_unit,t.repeat_days,t.repeat_end,"
                 "t.repeat_count,t.repeat_left,t.repeat_until,t.remind_lead,"
-                "t.remind_at,t.created_raw,t.done_at "
+                "t.remind_at,t.created_raw,t.done_at,"
+                "t.returned,t.seen_by_assigner,t.parent_id "
                 "FROM record r JOIN task t ON t.id=r.id "
                 "WHERE r.type='task' AND r.active=1").fetchall()
             ids = [r["id"] for r in rows]
             rem = self._reminders_of(ids)
             notes = self._notes_of(ids)
             collabs = self._collabs_of(ids)
+            hist = self._history_of(ids)
             out = {}
             for r in rows:
                 out[r["id"]] = self._row_to_task(r, rem.get(r["id"], []),
                                                  notes.get(r["id"], ""),
-                                                 collabs.get(r["id"], []))
+                                                 collabs.get(r["id"], []),
+                                                 hist.get(r["id"], []))
             return out
 
     def get_task(self, tid):
@@ -395,6 +402,98 @@ class Store:
                     merged[k] = val
             now = int(time.time())
             self._write_task(tid, merged, actor, now)
+            # لاگِ تغییرِ دارنده/مرحله که از راه ویرایشِ عادی انجام شود
+            if "person" in (patch or {}) and (merged.get("person", "") != cur.get("person", "")):
+                self._audit(tid, actor, "assign", "assignee",
+                            cur.get("person", ""), merged.get("person", ""), now)
+            if "progress" in (patch or {}) and (merged.get("progress", "") != cur.get("progress", "")):
+                self._audit(tid, actor, "transition", "progress",
+                            cur.get("progress", ""), merged.get("progress", ""), now)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    # ---------------------------------------------------------------- گردش‌کار + لاگ
+    def _audit(self, tid, actor, action, field="", frm="", to="", now=None):
+        if now is None:
+            now = int(time.time())
+        self.con.execute(
+            "INSERT INTO audit(record_id,actor,action,field,from_val,to_val,at) "
+            "VALUES(?,?,?,?,?,?,?)", (tid, actor, action, field, frm, to, now))
+
+    def _history_of(self, record_ids):
+        """record_id → آرایهٔ رویدادهای audit (قدیم به جدید)."""
+        out = {rid: [] for rid in record_ids}
+        if not record_ids:
+            return out
+        for r in self.con.execute(
+                "SELECT record_id,actor,action,field,from_val,to_val,at "
+                "FROM audit ORDER BY id").fetchall():
+            if r["record_id"] in out:
+                out[r["record_id"]].append({
+                    "actor": r["actor"] or "", "action": r["action"] or "",
+                    "field": r["field"] or "", "from": r["from_val"] or "",
+                    "to": r["to_val"] or "", "at": r["at"] or 0})
+        return out
+
+    # مراحلِ گردش‌کار (قابل‌ویرایش در option؛ این‌ها پیش‌فرض‌اند)
+    STAGE_START = "در حال انجام"
+    STAGE_REVIEW = "منتظر بررسی"
+    STAGE_APPROVE = "تأیید"
+
+    def task_transition(self, tid, action, actor, data):
+        """گذارهای گردش‌کار با ثبت audit. action ∈
+        start|done|return|seen|reassign|approve|close."""
+        data = data or {}
+        with self.lock:
+            r = self.con.execute(
+                "SELECT progress,assignee,assigner FROM task WHERE id=?",
+                (tid,)).fetchone()
+            if not r:
+                raise ValueError("کار یافت نشد")
+            prog = r["progress"] or ""
+            assignee = r["assignee"] or ""
+            assigner = r["assigner"] or ""
+            now = int(time.time())
+
+            def set_prog(val):
+                self.con.execute("UPDATE task SET progress=? WHERE id=?", (val, tid))
+                self.con.execute("UPDATE record SET stage=?,updated_by=?,updated_at=? "
+                                 "WHERE id=?", (val, actor, now, tid))
+
+            if action == "start":
+                set_prog(self.STAGE_START)
+                self._audit(tid, actor, "transition", "progress", prog, self.STAGE_START, now)
+            elif action == "done":
+                set_prog(self.STAGE_REVIEW)
+                self._audit(tid, actor, "transition", "progress", prog, self.STAGE_REVIEW, now)
+            elif action == "return":
+                self.con.execute(
+                    "UPDATE task SET returned=1, seen_by_assigner=0 WHERE id=?", (tid,))
+                self._audit(tid, actor, "return", "assignee", assignee, assigner, now)
+            elif action == "seen":
+                self.con.execute(
+                    "UPDATE task SET seen_by_assigner=1 WHERE id=?", (tid,))
+                self._audit(tid, actor, "seen", "", "", "", now)
+            elif action == "reassign":
+                to = str(data.get("to") or "").strip()
+                if not to:
+                    raise ValueError("گیرندهٔ تازه لازم است")
+                self.con.execute(
+                    "UPDATE task SET assignee=?, returned=0, seen_by_assigner=1 WHERE id=?",
+                    (to, tid))
+                self._audit(tid, actor, "assign", "assignee", assignee, to, now)
+            elif action == "approve":
+                set_prog(self.STAGE_APPROVE)
+                self._audit(tid, actor, "transition", "progress", prog, self.STAGE_APPROVE, now)
+            elif action == "close":
+                set_prog(DONE_STAGE)
+                d = str(data.get("date") or "")
+                if d:
+                    self.con.execute("UPDATE task SET done_at=? WHERE id=?", (d, tid))
+                self._audit(tid, actor, "close", "progress", prog, DONE_STAGE, now)
+            else:
+                raise ValueError("گذارِ نامعتبر: %s" % action)
             v = self._bump()
             self.con.commit()
             return v

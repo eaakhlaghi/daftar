@@ -210,6 +210,36 @@ def may_write(u, op, path, data):
             or path.startswith("unit/") or path.startswith("umember/")):
         return False, None, "این بخش فقط به دست مالک تغییر می‌کند."
 
+    # گذارهای گردش‌کار (flow/<tid>)
+    if path.startswith("flow/"):
+        fid = path.split("/", 1)[1]
+        fcur = store.get_task(fid)
+        if fcur is None:
+            return False, None, "کار یافت نشد."
+        action = (data or {}).get("action", "")
+        assignee = fcur.get("person", "") or ""
+        assigner = fcur.get("assigner", "") or ""
+        fuid = store.unit_by_name(fcur.get("area", "") or "", fcur.get("sub", "") or "")
+        is_mgr = bool(fuid and fuid in store.role_units(name, ("manager",)))
+        if action in ("start", "done", "return"):
+            if assignee != name:
+                return False, None, "این گذار فقط به دستِ دارندهٔ فعلیِ کار است."
+        elif action == "reassign":
+            if not (assignee == name or assigner == name or is_mgr):
+                return False, None, "اجازهٔ ارجاعِ این کار را ندارید."
+            to = (data or {}).get("to", "")
+            # گیرنده: زیردستِ من، یا عضوِ همان واحد (دست‌به‌دست)، یا بازگشت به ارجاع‌دهنده
+            ok_target = (can_assign_to(u, to) or to == assigner
+                         or (fuid and fuid in store.person_units(to)))
+            if not ok_target:
+                return False, None, "اجازهٔ دادن کار به این شخص را ندارید."
+        elif action in ("approve", "close", "seen"):
+            if not (assigner == name or is_mgr):
+                return False, None, "تأیید/بستن فقط به دستِ ارجاع‌دهنده یا مدیرِ واحد است."
+        else:
+            return False, None, "گذارِ نامعتبر."
+        return True, data, ""
+
     if not path.startswith("tasks/"):
         return False, None, "مسیر ناشناخته."
 
@@ -253,6 +283,11 @@ def may_write(u, op, path, data):
     # دارندهٔ فعلی: فقط کار خودش، فقط فیلدهای مجاز
     if assignee != name:
         return False, None, "فقط کارهای خودتان را می‌توانید تغییر دهید."
+    # قفلِ برگشت: تا ارجاع‌دهنده کارِ برگشتی را نبیند، دارندهٔ فعلی وضعیت را عوض نمی‌کند
+    if cur.get("returned") and not cur.get("seenByAssigner"):
+        if any(k in (data or {}) for k in ("progress", "status", "doneAt")):
+            return False, None, ("این کار را برگردانده‌اید؛ تا ارجاع‌دهنده آن را نبیند، "
+                                 "تغییر وضعیت ممکن نیست.")
     clean = {k: v for k, v in (data or {}).items() if k in MEMBER_FIELDS}
     if not clean:
         return False, None, "این فیلدها به دست شما تغییر نمی‌کنند."
@@ -626,18 +661,21 @@ class H(BaseHTTPRequestHandler):
                 is_opt = path.startswith("options/")
                 is_unit = path.startswith("unit/")
                 is_umem = path.startswith("umember/")
+                is_flow = path.startswith("flow/")
                 if is_opt:
                     valid_ops = ("add", "update", "delete", "reorder")
                 elif is_unit:
                     valid_ops = ("add", "rename", "move", "delete", "reorder")
                 elif is_umem:
                     valid_ops = ("set", "remove")
+                elif is_flow:
+                    valid_ops = ("do",)
                 else:
                     valid_ops = ("set", "update", "delete")
                 if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
                 if not (path.startswith("tasks/") or path.startswith("config/")
-                        or is_opt or is_unit or is_umem):
+                        or is_opt or is_unit or is_umem or is_flow):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -661,6 +699,10 @@ class H(BaseHTTPRequestHandler):
                         v = store.unit_write(op, data or {})
                     elif kind == "umember":
                         v = store.umember_write(op, data or {})
+                    elif kind == "flow":
+                        v = store.task_transition(
+                            key, (data or {}).get("action", ""), u.get("name", ""),
+                            data or {})
                     else:
                         if op == "delete":
                             v = store.task_delete(key)

@@ -374,6 +374,7 @@
   var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], units = [], umembers = [];
   var OPTIONS = {};
   var KEYWORDS = [];   // رجیسترِ پروژه/کلیدواژه (نوع keyword) — دادهٔ مرجع
+  var PERSONS = [];    // دفترچهٔ اشخاص (نوع person) — فقط برای مالک
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
   var editingId = null, draft = null;
@@ -3778,6 +3779,178 @@
     box.appendChild(row);
   }
 
+  /* ---------- دفترچهٔ اشخاص (نوع person) ---------- */
+  var PERSON_KINDS = ["حقیقی", "حقوقی"];
+  function pOpts(setKey, fallback){
+    var arr = (OPTIONS && OPTIONS[setKey]) || [];
+    var vals = arr.filter(function(o){ return o.active; }).map(function(o){ return o.value; });
+    return vals.length ? vals : (fallback || []);
+  }
+  function orgChoices(){
+    return PERSONS.filter(function(p){ return p.kind === "حقوقی"; });
+  }
+  function personWrite(op, data){
+    return db.batch([{op:op, path:"person/" + (data && data.id ? data.id : ""), data:data || {}}])
+      .then(function(){ if(!$("personspanel").hidden) renderPersons(); }, onWriteError);
+  }
+  function mkInput(ph, val, cls){
+    var i = document.createElement("input"); i.type = "text";
+    i.placeholder = ph || ""; i.value = val || ""; i.className = cls || "w150"; return i;
+  }
+  function mkSelect(vals, val, title){
+    var s = document.createElement("select"); if(title) s.title = title;
+    vals.forEach(function(v){ var o=document.createElement("option"); o.value=v; o.textContent=v; s.appendChild(o); });
+    if(val != null && vals.indexOf(val) >= 0) s.value = val;
+    return s;
+  }
+  function renderPersons(){
+    var box = $("personlist"); if(!box) return;
+    box.innerHTML = "";
+    if(!PERSONS.length){
+      var em = document.createElement("p"); em.className = "sub";
+      em.textContent = "هنوز شخصی ثبت نشده. از دکمهٔ «افزودن شخص» استفاده کنید.";
+      box.appendChild(em);
+    }
+    PERSONS.slice().sort(function(a,b){ return (a.displayName||"").localeCompare(b.displayName||"","fa"); })
+      .forEach(function(p){
+        var row = document.createElement("div"); row.className = "optrow row";
+        var nm = document.createElement("b"); nm.textContent = p.displayName || "(بی‌نام)";
+        nm.className = "w200"; row.appendChild(nm);
+        var kb = document.createElement("span"); kb.className = "mini";
+        kb.textContent = p.kind || "حقیقی"; row.appendChild(kb);
+        var code = document.createElement("span"); code.className = "mini"; code.textContent = toFa(p.id || "");
+        row.appendChild(code);
+        var prim = (p.contacts || []).filter(function(c){ return c.isPrimary; })[0] || (p.contacts || [])[0];
+        if(prim){ var ct = document.createElement("span"); ct.className = "mini"; ct.textContent = (prim.kind||"") + ": " + (prim.value||""); row.appendChild(ct); }
+        if((p.orgLinks||[]).length){ var og = document.createElement("span"); og.className="mini"; og.textContent = toFa((p.orgLinks||[]).length) + " سازمان"; row.appendChild(og); }
+        var ed = document.createElement("button"); ed.type="button"; ed.className="mini"; ed.textContent="ویرایش";
+        ed.addEventListener("click", function(){ renderPersonEditor(p); });
+        row.appendChild(ed);
+        var del = document.createElement("button"); del.type="button"; del.className="mini"; del.textContent="✕"; del.title="حذف از فهرست";
+        del.addEventListener("click", function(){
+          if(confirm("حذفِ «" + (p.displayName||"") + "» از دفترچه؟")) personWrite("delete", {id:p.id});
+        });
+        row.appendChild(del);
+        box.appendChild(row);
+      });
+    renderPersonEditor(null);
+  }
+  function renderPersonEditor(p){
+    var box = $("personadd"); if(!box) return;
+    box.innerHTML = "";
+    var editing = !!p;
+    var h = document.createElement("h4"); h.className = "sect";
+    h.textContent = editing ? ("ویرایشِ " + (p.displayName || "")) : "افزودن شخص";
+    box.appendChild(h);
+
+    var kindSel = mkSelect(PERSON_KINDS, (p && p.kind) || "حقیقی", "ماهیت");
+    var r1 = document.createElement("div"); r1.className = "optrow row";
+    r1.appendChild(document.createTextNode("ماهیت: ")); r1.appendChild(kindSel);
+    box.appendChild(r1);
+
+    var prefSel = mkSelect(pOpts("person.prefix", ["آقای","خانم"]), (p && p.prefix) || "", "پیش‌اسم");
+    var first = mkInput("نام", p && p.firstName, "w150");
+    var last  = mkInput("نام خانوادگی / نام سازمان", p && p.lastName, "w200");
+    var father= mkInput("نام پدر", p && p.fatherName, "w120");
+    var nat   = mkInput("کد ملی / شناسه", p && (p.nationalCode || p.orgNationalId), "w150");
+    var r2 = document.createElement("div"); r2.className = "optrow row";
+    [prefSel, first, last, father, nat].forEach(function(e){ r2.appendChild(e); });
+    box.appendChild(r2);
+
+    // تماس‌ها
+    var ch = document.createElement("div"); ch.className="sub"; ch.textContent="راه‌های ارتباطی:"; box.appendChild(ch);
+    var cwrap = document.createElement("div"); box.appendChild(cwrap);
+    var contacts = (p && p.contacts ? p.contacts.slice() : []).map(function(c){ return {kind:c.kind, value:c.value, isPrimary:c.isPrimary}; });
+    function drawContacts(){
+      cwrap.innerHTML = "";
+      contacts.forEach(function(c, idx){
+        var cr = document.createElement("div"); cr.className="optrow row";
+        var ks = mkSelect(pOpts("person.contact_kind", ["موبایل","ایمیل"]), c.kind || "موبایل", "نوع");
+        ks.addEventListener("change", function(){ c.kind = ks.value; });
+        var vi = mkInput("مقدار", c.value, "w200");
+        vi.addEventListener("input", function(){ c.value = vi.value; });
+        var pl = document.createElement("label"); pl.className="mini";
+        var pc = document.createElement("input"); pc.type="checkbox"; pc.checked = !!c.isPrimary;
+        pc.addEventListener("change", function(){ c.isPrimary = pc.checked; });
+        pl.appendChild(pc); pl.appendChild(document.createTextNode(" اصلی"));
+        var rm = document.createElement("button"); rm.type="button"; rm.className="mini"; rm.textContent="✕";
+        rm.addEventListener("click", function(){ contacts.splice(idx,1); drawContacts(); });
+        [ks, vi, pl, rm].forEach(function(e){ cr.appendChild(e); });
+        cwrap.appendChild(cr);
+      });
+      var addc = document.createElement("button"); addc.type="button"; addc.className="mini"; addc.textContent="+ تماس";
+      addc.addEventListener("click", function(){ contacts.push({kind:"موبایل", value:"", isPrimary:false}); drawContacts(); });
+      cwrap.appendChild(addc);
+    }
+    drawContacts();
+
+    // رابطه‌های سازمانی (+نقش)
+    var oh = document.createElement("div"); oh.className="sub"; oh.textContent="سازمان‌ها و نقش‌ها:"; box.appendChild(oh);
+    var owrap = document.createElement("div"); box.appendChild(owrap);
+    var links = (p && p.orgLinks ? p.orgLinks.slice() : []).map(function(l){ return {orgId:l.orgId, post:l.post, roles:(l.roles||[]).slice()}; });
+    function drawLinks(){
+      owrap.innerHTML = "";
+      var orgs = orgChoices();
+      links.forEach(function(l, idx){
+        var lr = document.createElement("div"); lr.className="optrow row";
+        var os = document.createElement("select"); os.title="سازمان";
+        var ph = document.createElement("option"); ph.value=""; ph.textContent="— سازمان —"; os.appendChild(ph);
+        orgs.forEach(function(o){ var op=document.createElement("option"); op.value=o.id; op.textContent=o.displayName||o.id; os.appendChild(op); });
+        os.value = l.orgId || "";
+        os.addEventListener("change", function(){ l.orgId = os.value; });
+        var post = mkInput("پست سازمانی", l.post, "w150");
+        post.addEventListener("input", function(){ l.post = post.value; });
+        lr.appendChild(os); lr.appendChild(post);
+        pOpts("person.role", ["مشتری","تأمین‌کننده","همکار"]).forEach(function(role){
+          var rl = document.createElement("label"); rl.className="mini";
+          var rc = document.createElement("input"); rc.type="checkbox"; rc.checked = l.roles.indexOf(role) >= 0;
+          rc.addEventListener("change", function(){
+            var i = l.roles.indexOf(role);
+            if(rc.checked && i < 0) l.roles.push(role);
+            else if(!rc.checked && i >= 0) l.roles.splice(i,1);
+          });
+          rl.appendChild(rc); rl.appendChild(document.createTextNode(" " + role));
+          lr.appendChild(rl);
+        });
+        var rm = document.createElement("button"); rm.type="button"; rm.className="mini"; rm.textContent="✕ سازمان";
+        rm.addEventListener("click", function(){ links.splice(idx,1); drawLinks(); });
+        lr.appendChild(rm);
+        owrap.appendChild(lr);
+      });
+      var addo = document.createElement("button"); addo.type="button"; addo.className="mini"; addo.textContent="+ سازمان";
+      addo.addEventListener("click", function(){ links.push({orgId:"", post:"", roles:[]}); drawLinks(); });
+      owrap.appendChild(addo);
+    }
+    drawLinks();
+
+    // ذخیره / انصراف
+    var note4 = mkInput("توضیحات", p && p.note, "w300");
+    box.appendChild(note4);
+    var bar = document.createElement("div"); bar.className="optrow row"; bar.style.marginTop="8px";
+    var save = document.createElement("button"); save.type="button"; save.textContent = editing ? "ذخیره" : "افزودن";
+    save.addEventListener("click", function(){
+      var d = {
+        kind: kindSel.value, prefix: prefSel.value, firstName: first.value.trim(),
+        lastName: last.value.trim(), fatherName: father.value.trim(),
+        note: note4.value.trim(),
+        contacts: contacts.filter(function(c){ return (c.value||"").trim(); }),
+        orgLinks: links.filter(function(l){ return l.orgId; })
+      };
+      if(kindSel.value === "حقوقی") d.orgNationalId = nat.value.trim();
+      else d.nationalCode = nat.value.trim();
+      if(!(d.firstName || d.lastName)){ note("نام لازم است.", true); return; }
+      if(editing){ d.id = p.id; personWrite("update", d); }
+      else personWrite("add", d).then(function(){ renderPersonEditor(null); });
+    });
+    bar.appendChild(save);
+    if(editing){
+      var cancel = document.createElement("button"); cancel.type="button"; cancel.className="mini"; cancel.textContent="انصراف";
+      cancel.addEventListener("click", function(){ renderPersonEditor(null); });
+      bar.appendChild(cancel);
+    }
+    box.appendChild(bar);
+  }
+
   function renderAll(){
     renderPickers();
     renderCounts();
@@ -4817,6 +4990,7 @@
     ["btn-access","accesspanel", function(){ renderAcl(); }],
     ["btn-opts","optspanel", function(){ renderOpts(); }],
     ["btn-kw","kwpanel", function(){ renderKeywords(); }],
+    ["btn-persons","personspanel", function(){ renderPersons(); }],
     ["btn-help","helppanel", null]
   ];
   (function(){
@@ -5038,6 +5212,7 @@
       if(st.me){ ME = st.me; applyRole(); }
       if(st.options){ OPTIONS = st.options; }
       KEYWORDS = st.keywords || [];
+      PERSONS = st.persons || [];
       units = st.units || [];
       umembers = st.umembers || [];
       syncOptions();

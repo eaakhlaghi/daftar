@@ -32,6 +32,7 @@
     <button type="button" class="chip owned" id="btn-access" aria-expanded="false" aria-controls="accesspanel">🔐 سلسله‌مراتب</button>
     <button type="button" class="chip owned" id="btn-opts" aria-expanded="false" aria-controls="optspanel">⚙ ویرایش گزینه‌ها</button>
     <button type="button" class="chip owned" id="btn-kw" aria-expanded="false" aria-controls="kwpanel">⚙ پروژه‌ها</button>
+    <button type="button" class="chip owned" id="btn-persons" aria-expanded="false" aria-controls="personspanel">👤 اشخاص</button>
     <button type="button" class="chip" id="btn-help" aria-expanded="false" aria-controls="helppanel">؟ راهنما</button>
   </div>
   <div class="addbar" id="addpanel" hidden>
@@ -319,6 +320,18 @@
     تغییرِ کلیدواژه همان لحظه در همهٔ کارهای متصل هم اعمال می‌شود. حذف، پروژه را از فهرست پنهان می‌کند؛ کارهای متصل متنشان را نگه می‌دارند.</p>
     <div id="kwlist"></div>
     <div id="kwadd"></div>
+    <div class="row" style="margin-top:10px"><button type="button" class="pclose">بستن</button></div>
+  </div>
+</div>
+
+<div class="addbar" id="personspanel" hidden>
+  <div class="panel card">
+    <h3 class="sect">دفترچهٔ اشخاص</h3>
+    <p class="sub" style="margin:-4px 0 10px">هر شخص کدِ یکتای <b>YY۱۳NNNN</b> می‌گیرد.
+    دو ماهیت: <b>حقیقی</b> و <b>حقوقی (سازمان)</b>. نقش (مشتری/تأمین‌کننده/…) روی
+    <b>رابطهٔ شخص↔سازمان</b> است، نه فیلدِ ثابتِ شخص. حذف، شخص را از فهرست پنهان می‌کند.</p>
+    <div id="personlist"></div>
+    <div id="personadd"></div>
     <div class="row" style="margin-top:10px"><button type="button" class="pclose">بستن</button></div>
   </div>
 </div>

@@ -22,13 +22,13 @@ core/   db.py  records.py  access.py  workflow.py  views.py  options.py  excel.p
 types/  task.py  keyword.py  (بعداً person.py، letter.py، …)
 web/    index.html  app.css  app.js
 db/     schema.sql   migrate_from_json.py
-docs/   _INDEX.md  task.md  keyword.md  …
+docs/   _INDEX.md  task.md  keyword.md  person.md  …
 daftar.db            ← دیتابیس (در .gitignore)
 ```
 
 ## ۳. اسکیمای پایه
 کامل در `db/schema.sql`. جدول‌های اصلی:
-- **record** (ستون فقرات) · **task** · **keyword** · جدول‌های فرزند مشترک: collaborator, label_link, comment, attachment, reminder, time_entry, relation.
+- **record** (ستون فقرات) · **task** · **keyword** · **person** (+ person_contact, org_link, org_link_role) · جدول‌های فرزند مشترک: collaborator, label_link, comment, attachment, reminder, time_entry, relation.
 - **audit** (لاگ گردش‌کار) · **option_set/option** (enum قابل‌ویرایش) · **field_def/field_value** (فیلد سفارشی).
 - هویت: **app_user, session, acl**.
 
@@ -48,7 +48,8 @@ CRUD نوع‌دار · دسترسی per-role (سمت سرور) · گردش‌ک
 | نوع `task` (با سه نقش، تایمر، گردش‌کار، برچسب) | فاز فعلی |
 | نوع `keyword` (پروژه، سه‌بخشی EAA) | فاز فعلی |
 | مهاجرت از `data.json` | فاز فعلی |
-| اشخاص (کد ۱۳)، نامه/بایگانی، جلسات، CRM، مالی، انبار | نقشهٔ راه (نوع‌های بعدی، بدون تغییر هسته) |
+| نوع `person` (کد ۱۳؛ حقیقی/حقوقی، تماس چندمقداری، سازمان، نقشِ تراکنشی) | در حال ساخت (گام ۵) — اسپک: `docs/person.md` |
+| نامه/بایگانی، جلسات، CRM، مالی، انبار | نقشهٔ راه (نوع‌های بعدی، بدون تغییر هسته) |
 
 ## ۸. گردش کار توسعه
 ریپوی خصوصی `github.com/eaakhlaghi/daftar` مرجع یکتا؛ سرور فقط `git pull` + پایتون. فایل‌های کوچک ماژولار + همین فایل مادر. هر فاز یک شاخه و یک بازبینی.

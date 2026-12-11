@@ -236,6 +236,78 @@ CREATE TABLE IF NOT EXISTS keyword (
 );
 
 -- ---------------------------------------------------------------------
+-- ۷.۵) نوع «شخص» (person) — کد موضوعی ۱۳؛ یک نوع، دو ماهیت (حقیقی/حقوقی).
+--   سازمان = شخص با kind='حقوقی'. نقش تراکنشی است (روی org_link_role)، نه فیلدِ شخص.
+--   تصاویر فقط «مسیر فایل» روی فایل‌سرورند. تاریخچهٔ ویرایش در audit.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS person (
+  id            TEXT PRIMARY KEY REFERENCES record(id) ON DELETE CASCADE,
+  kind          TEXT,          -- 'حقیقی' | 'حقوقی'
+  prefix        TEXT,          -- پیش‌اسم (option: person.prefix)
+  first_name    TEXT,
+  last_name     TEXT,
+  father_name   TEXT,
+  birth_date    TEXT,
+  display_name  TEXT,          -- خودکار: پیش‌اسم+نام+نام‌خانوادگی (حقوقی: نام سازمان)
+  legacy_code   TEXT,          -- کد قدیمیِ دفترچه (YY19NNNN) برای ردیابی/ایدمپوتنتِ مهاجرت
+  note          TEXT,
+  -- حقیقی:
+  national_code   TEXT,        -- کد ملی
+  education_level TEXT,
+  education_field TEXT,
+  how_known       TEXT,        -- نحوهٔ آشنایی با شرکت
+  -- حقوقی (سازمان):
+  org_national_id TEXT,        -- شناسهٔ ملی
+  econ_code       TEXT,        -- کد اقتصادی
+  seal_path       TEXT,        -- تصویر مهر (مسیر فایل)
+  logo_path       TEXT,        -- تصویر لوگو (مسیر فایل)
+  -- نشانی:
+  work_addr    TEXT, work_postal TEXT,
+  home_addr    TEXT, home_postal TEXT,
+  -- پرسنلی (وقتی به سازمانِ خودِ شرکت وصل است):
+  marital        TEXT,         -- option: person.marital
+  children_count INTEGER,
+  personal_photo TEXT, idcard_path TEXT, birthcert_path TEXT,
+  edu_doc_path   TEXT, signature_path TEXT,
+  insurance_start TEXT, insurance_end TEXT, insurance_no TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_person_kind   ON person(kind);
+CREATE INDEX IF NOT EXISTS ix_person_legacy ON person(legacy_code);
+
+-- راه‌های ارتباطیِ چندمقداری (موبایل، ایمیل، شبا، ...)
+CREATE TABLE IF NOT EXISTS person_contact (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  kind       TEXT,            -- option: person.contact_kind
+  value      TEXT,
+  label      TEXT,
+  is_primary INTEGER DEFAULT 0,
+  ord        INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_pcontact_person ON person_contact(person_id);
+
+-- رابطهٔ شخص↔سازمان (یک شخص = ۰/۱/چند سازمان). پست و واحد توصیفی‌اند.
+CREATE TABLE IF NOT EXISTS org_link (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  TEXT NOT NULL REFERENCES record(id) ON DELETE CASCADE,
+  org_id     TEXT NOT NULL REFERENCES record(id),  -- شخصی با kind='حقوقی'
+  post       TEXT,            -- پست سازمانی (توصیفی)
+  unit       TEXT,            -- واحد سازمانی (توصیفی)
+  start_date TEXT,
+  end_date   TEXT,
+  note       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_orglink_person ON org_link(person_id);
+CREATE INDEX IF NOT EXISTS ix_orglink_org    ON org_link(org_id);
+
+-- نقشِ تراکنشیِ هر رابطه (چند نقشِ هم‌زمان مجاز). role از option: person.role
+CREATE TABLE IF NOT EXISTS org_link_role (
+  link_id INTEGER NOT NULL REFERENCES org_link(id) ON DELETE CASCADE,
+  role    TEXT NOT NULL,
+  PRIMARY KEY (link_id, role)
+);
+
+-- ---------------------------------------------------------------------
 -- ۸) هویت، نشست، دسترسی
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS app_user (

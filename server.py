@@ -194,9 +194,11 @@ def can_assign_to(u, person):
 
 
 # فیلدهایی که «دارندهٔ فعلی» (assignee) اجازهٔ تغییرشان را دارد.
-MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators", "labels"}
+MEMBER_FIELDS = {"pct", "progress", "note", "status", "doneAt", "collaborators",
+                 "labels", "project", "keywordId"}
 # فیلدهایی که «مدیرِ بالادست» مجاز است: عوض‌کردن ارجاع‌شونده + بستن + همکاران؛ نه فیلدهای کار.
-MANAGER_FIELDS = {"person", "progress", "status", "doneAt", "collaborators", "labels"}
+MANAGER_FIELDS = {"person", "progress", "status", "doneAt", "collaborators",
+                  "labels", "project", "keywordId"}
 
 
 def may_write(u, op, path, data):
@@ -207,7 +209,8 @@ def may_write(u, op, path, data):
     name = u.get("name", "")
 
     if (path.startswith("config/") or path.startswith("options/")
-            or path.startswith("unit/") or path.startswith("umember/")):
+            or path.startswith("unit/") or path.startswith("umember/")
+            or path.startswith("keyword/")):
         return False, None, "این بخش فقط به دست مالک تغییر می‌کند."
 
     # گذارهای گردش‌کار (flow/<tid>)
@@ -319,7 +322,7 @@ def state_for(u):
     me = {"name": name, "role": u.get("role", "member"),
           "acl": {"role": role_of(name)}, "people": [], "users": []}
     out = {"version": store.version(), "me": me, "tasks": tasks, "config": cfg,
-           "options": store.list_options()}
+           "options": store.list_options(), "keywords": store.list_keywords()}
     if owner:
         allu = store.list_users()
         me["people"] = [x.get("name", "") for x in allu]
@@ -698,12 +701,15 @@ class H(BaseHTTPRequestHandler):
                 is_umem = path.startswith("umember/")
                 is_flow = path.startswith("flow/")
                 is_timer = path.startswith("timer/")
+                is_kw = path.startswith("keyword/")
                 if is_opt:
                     valid_ops = ("add", "update", "delete", "reorder")
                 elif is_unit:
                     valid_ops = ("add", "rename", "move", "delete", "reorder")
                 elif is_umem:
                     valid_ops = ("set", "remove")
+                elif is_kw:
+                    valid_ops = ("add", "update", "delete")
                 elif is_flow or is_timer:
                     valid_ops = ("do",)
                 else:
@@ -711,7 +717,8 @@ class H(BaseHTTPRequestHandler):
                 if op not in valid_ops:
                     return self._json(400, {"error": "bad op"})
                 if not (path.startswith("tasks/") or path.startswith("config/")
-                        or is_opt or is_unit or is_umem or is_flow or is_timer):
+                        or is_opt or is_unit or is_umem or is_flow or is_timer
+                        or is_kw):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -735,6 +742,8 @@ class H(BaseHTTPRequestHandler):
                         v = store.unit_write(op, data or {})
                     elif kind == "umember":
                         v = store.umember_write(op, data or {})
+                    elif kind == "keyword":
+                        v = store.keyword_write(op, data or {}, u.get("name", ""))
                     elif kind == "flow":
                         v = store.task_transition(
                             key, (data or {}).get("action", ""), u.get("name", ""),

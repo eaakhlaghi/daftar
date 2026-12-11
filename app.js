@@ -373,6 +373,7 @@
   }
   var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], units = [], umembers = [];
   var OPTIONS = {};
+  var KEYWORDS = [];   // رجیسترِ پروژه/کلیدواژه (نوع keyword) — دادهٔ مرجع
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
   var editingId = null, draft = null;
@@ -1000,7 +1001,9 @@
     return inlineCell(t, "person", {list:"people-list", placeholder:"بدون شخص"});
   }
   function cellProject(t){
-    return inlineCell(t, "project", {list:"project-list", placeholder:"بدون پروژه"});
+    return inlineCell(t, "project", {list:"project-list", placeholder:"بدون پروژه",
+      /* متنِ پروژه که عوض شد، پیوندِ keyword هم خودکار هم‌تراز شود */
+      patch:function(pt){ pt.keywordId = keywordIdByFa(pt.project); return pt; }});
   }
   function cellNote(t){
     return inlineCell(t, "note", {kind:"textarea", member:true, placeholder:"بدون یادداشت"});
@@ -1103,11 +1106,25 @@
   }
   function allProjects(){
     var seen = {}, out = [];
+    // اول پروژه‌های رجیسترشده (نوع keyword)، سپس هر متنِ پروژهٔ دیگری که روی کارهاست
+    KEYWORDS.forEach(function(k){
+      var v = (k.fa || "").trim();
+      if(v && !seen[v]){ seen[v] = 1; out.push(v); }
+    });
     tasks.forEach(function(t){
       var v = (t.project || "").trim();
       if(v && !seen[v]){ seen[v] = 1; out.push(v); }
     });
     return out.sort(function(a,b){ return a.localeCompare(b,"fa"); });
+  }
+  /* نگاشتِ متنِ پروژه → شناسهٔ رکوردِ keyword (یا رشتهٔ خالی اگر رجیستر نشده) */
+  function keywordIdByFa(fa){
+    fa = (fa || "").trim();
+    if(!fa) return "";
+    for(var i = 0; i < KEYWORDS.length; i++){
+      if((KEYWORDS[i].fa || "").trim() === fa) return KEYWORDS[i].id;
+    }
+    return "";
   }
   /* کارهای قدیمی شماره ندارند؛ یک بار، به ترتیب ثبت، شماره می‌گیرند */
   var numbering = false;
@@ -3684,6 +3701,83 @@
     });
   }
 
+  /* ---- رجیسترِ پروژه/کلیدواژه (نوع keyword) ---- */
+  var KW_STATUS = ["در حال اجرا", "مستمر", "بسته‌شده"];
+  var KW_SALES  = ["هیچ‌کدام", "فاکتور", "قرارداد"];
+  function kwWrite(op, data){
+    return db.batch([{op:op, path:"keyword/" + (data && data.id ? data.id : ""), data:data || {}}])
+      .then(function(){ if(!$("kwpanel").hidden) renderKeywords(); }, onWriteError);
+  }
+  function renderKeywords(){
+    var box = $("kwlist"); if(!box) return;
+    box.innerHTML = "";
+    if(!KEYWORDS.length){
+      var em = document.createElement("p"); em.className = "sub";
+      em.textContent = "هنوز پروژه‌ای تعریف نشده. از فرمِ پایین اضافه کنید.";
+      box.appendChild(em);
+    }
+    KEYWORDS.slice().sort(function(a,b){ return (a.fa||"").localeCompare(b.fa||"","fa"); })
+      .forEach(function(k){
+        var row = document.createElement("div"); row.className = "optrow row";
+        var fa = document.createElement("input");
+        fa.type = "text"; fa.value = k.fa || ""; fa.className = "w200"; fa.title = "کلیدواژهٔ فارسی";
+        fa.addEventListener("change", function(){
+          var v = fa.value.trim();
+          if(v && v !== k.fa) kwWrite("update", {id:k.id, fa:v});
+          else fa.value = k.fa || "";
+        });
+        row.appendChild(fa);
+        var stsel = document.createElement("select"); stsel.title = "وضعیت";
+        KW_STATUS.forEach(function(s){ var o=document.createElement("option"); o.value=s; o.textContent=s; stsel.appendChild(o); });
+        stsel.value = KW_STATUS.indexOf(k.status) >= 0 ? k.status : "در حال اجرا";
+        stsel.addEventListener("change", function(){ kwWrite("update", {id:k.id, status:stsel.value}); });
+        row.appendChild(stsel);
+        var slsel = document.createElement("select"); slsel.title = "برچسب فروش";
+        KW_SALES.forEach(function(s){ var o=document.createElement("option"); o.value=s; o.textContent=s; slsel.appendChild(o); });
+        slsel.value = KW_SALES.indexOf(k.salesTag) >= 0 ? k.salesTag : "هیچ‌کدام";
+        slsel.addEventListener("change", function(){ kwWrite("update", {id:k.id, salesTag:slsel.value}); });
+        row.appendChild(slsel);
+        var il = document.createElement("label"); il.className = "mini";
+        var ic = document.createElement("input"); ic.type = "checkbox"; ic.checked = (k.internal === 1);
+        ic.addEventListener("change", function(){ kwWrite("update", {id:k.id, internal: ic.checked ? 1 : 0}); });
+        il.appendChild(ic); il.appendChild(document.createTextNode(" داخلی"));
+        row.appendChild(il);
+        var cnt = document.createElement("span"); cnt.className = "mini";
+        cnt.textContent = toFa(k.taskCount || 0) + " کار";
+        row.appendChild(cnt);
+        var del = document.createElement("button"); del.type = "button"; del.className = "mini";
+        del.textContent = "✕"; del.title = "حذف از فهرست";
+        del.addEventListener("click", function(){
+          if(confirm("حذفِ پروژهٔ «" + (k.fa || "") + "»؟ (کارهای متصل متنشان را نگه می‌دارند)"))
+            kwWrite("delete", {id:k.id});
+        });
+        row.appendChild(del);
+        box.appendChild(row);
+      });
+    renderKwAdd();
+  }
+  function renderKwAdd(){
+    var box = $("kwadd"); if(!box) return;
+    box.innerHTML = "";
+    var h = document.createElement("h4"); h.className = "sect"; h.textContent = "افزودن پروژه";
+    box.appendChild(h);
+    var row = document.createElement("div"); row.className = "optrow row";
+    function mk(ph, w){ var i=document.createElement("input"); i.type="text"; i.placeholder=ph; i.className=w||"w120"; return i; }
+    var o = mk("صاحب‌موضوع", "w150"), tp = mk("موضوع", "w150"), rn = mk("شمارهٔ‌تکرار", "w120");
+    row.appendChild(o); row.appendChild(document.createTextNode(" - "));
+    row.appendChild(tp); row.appendChild(document.createTextNode(" - "));
+    row.appendChild(rn);
+    var ab = document.createElement("button"); ab.type = "button"; ab.textContent = "افزودن";
+    ab.addEventListener("click", function(){
+      var d = {ownerSubject:o.value.trim(), topic:tp.value.trim(), repeatNo:rn.value.trim(),
+               status:"در حال اجرا"};
+      if(!(d.ownerSubject || d.topic || d.repeatNo)){ note("دست‌کم یک بخش لازم است.", true); return; }
+      kwWrite("add", d).then(function(){ o.value=""; tp.value=""; rn.value=""; });
+    });
+    row.appendChild(ab);
+    box.appendChild(row);
+  }
+
   function renderAll(){
     renderPickers();
     renderCounts();
@@ -3733,6 +3827,7 @@
     addTask({
       title: title.trim(), area: t.area || "", sub: t.sub || "",
       person: t.person || "", assigner: ME.name, project: t.project || "",
+      keywordId: t.keywordId || "",
       priority: "متوسط", size: "متوسط", pct: 0, progress: "شروع‌نشده",
       num: nextNum(), parentId: t.id, status: "open",
       createdAt: new Date().toISOString()
@@ -3752,6 +3847,7 @@
         var nextTask = {
           title:t.title, area:t.area, sub:t.sub, due:nd,
           priority:t.priority, person:t.person, project:t.project||"",
+          keywordId:t.keywordId||"",
           size:sizeOf(t), pct:0, progress:"شروع‌نشده", num:nextNum(),
           repeat:t.repeat, repeatEvery:repEvery(t), repeatUnit:repUnit(t),
           repeatDays:repDays(t), repeatEnd:t.repeatEnd||"never",
@@ -3854,6 +3950,7 @@
       title:title, area:draft.area||"", sub:draft.sub||"", due:draft.due||"",
       priority:draft.priority||"متوسط", person:person,
       project: (draft.project||"").trim(),
+      keywordId: keywordIdByFa(draft.project),
       size: SIZE_NAMES.indexOf(draft.size) >= 0 ? draft.size : "متوسط",
       pct: pctOf({pct: draft.pct, status: "open"}),
       repeat: draft.repeat||"", note: draft.note||"",
@@ -4624,6 +4721,7 @@
       priority: $("f-prio").value || "متوسط",
       person: $("f-person").value.trim(),
       project: $("f-project").value.trim(),
+      keywordId: keywordIdByFa($("f-project").value),
       num: nextNum(),
       size: $("f-size").value || "متوسط",
       pct: Number($("f-pct").value) || 0,
@@ -4718,6 +4816,7 @@
     ["btn-cats","catspanel", function(){ renderCats(); renderPeople(); }],
     ["btn-access","accesspanel", function(){ renderAcl(); }],
     ["btn-opts","optspanel", function(){ renderOpts(); }],
+    ["btn-kw","kwpanel", function(){ renderKeywords(); }],
     ["btn-help","helppanel", null]
   ];
   (function(){
@@ -4938,6 +5037,7 @@
       ver = st.version || 0;
       if(st.me){ ME = st.me; applyRole(); }
       if(st.options){ OPTIONS = st.options; }
+      KEYWORDS = st.keywords || [];
       units = st.units || [];
       umembers = st.umembers || [];
       syncOptions();
@@ -5030,6 +5130,7 @@
         rank: (function(v){ var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; })(o.rank),
         rankDate: o.rankDate || "",
         project: o.project || "",
+        keywordId: o.keywordId || "",
         size: SIZE_NAMES.indexOf(o.size) >= 0 ? o.size : "متوسط",
         pct: (function(v){ var n=Number(v); return isFinite(n) && n>0 ? Math.min(100, Math.round(n/5)*5) : 0; })(o.pct),
         remindLead:(o.remindLead===undefined||o.remindLead===null)?"":String(o.remindLead),

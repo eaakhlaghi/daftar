@@ -112,6 +112,8 @@ class Store:
                 self.con.execute(
                     "INSERT INTO meta(k,v) VALUES('data_version','1')")
             self.con.commit()
+        # مهاجرتِ خودکارِ پروژه‌های متنیِ موجود به نوع keyword (ایدمپوتنت)
+        self.ensure_project_keywords()
 
     def _add_missing(self, table, cols):
         have = {r["name"] for r in
@@ -179,6 +181,7 @@ class Store:
             "rankDate":    r["rank_date"] or "",
             "num":         num(r["num"], 0),
             "project":     r["project"] or "",
+            "keywordId":   r["keyword_id"] or "",
             "repeat":      r["repeat"] or "",
             "repeatEvery": num(r["repeat_every"], 1),
             "repeatUnit":  r["repeat_unit"] or "week",
@@ -270,7 +273,7 @@ class Store:
             rows = self.con.execute(
                 "SELECT r.id, r.title, t.area,t.sub,t.assignee,t.assigner,t.creator,"
                 "t.is_private,t.priority,t.size,"
-                "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,"
+                "t.pct,t.progress,t.due,t.rank,t.rank_date,t.num,t.project,r.keyword_id,"
                 "t.repeat,t.repeat_every,t.repeat_unit,t.repeat_days,t.repeat_end,"
                 "t.repeat_count,t.repeat_left,t.repeat_until,t.remind_lead,"
                 "t.remind_at,t.created_raw,t.done_at,"
@@ -338,6 +341,11 @@ class Store:
                 "INSERT INTO record(id,type,title,stage,created_by,created_at,"
                 "updated_by,updated_at,active) VALUES(?,?,?,?,?,?,?,?,1)",
                 (tid, "task", title, progress, actor, created_epoch, actor, now))
+
+        # اتصالِ پروژه/کلیدواژه → record.keyword_id (گام ۴)
+        if "keywordId" in d:
+            kid = (str(d.get("keywordId")).strip() or None)
+            self.con.execute("UPDATE record SET keyword_id=? WHERE id=?", (kid, tid))
 
         # ستون‌های جدول task
         cols, vals = [], []
@@ -985,6 +993,175 @@ class Store:
             v = self._bump()
             self.con.commit()
             return v
+
+    # ---------------------------------------------------------------- کلیدواژه/پروژه (نوع keyword)
+    # نگاشتِ «کلید app.js» → «ستونِ keyword» (نوع: text|int)
+    KEYWORD_COLS = [
+        ("fa",           "fa",            "text"),
+        ("en",           "en",            "text"),
+        ("ownerSubject", "owner_subject", "text"),
+        ("topic",        "topic",         "text"),
+        ("repeatNo",     "repeat_no",     "text"),
+        ("internal",     "internal",      "int"),
+        ("status",       "status",        "text"),
+        ("salesTag",     "sales_tag",     "text"),
+        ("definedAt",    "defined_at",    "text"),
+        ("endedAt",      "ended_at",      "text"),
+        ("note",         "note",          "text"),
+    ]
+
+    @staticmethod
+    def _compose_fa(data):
+        """کلیدواژهٔ فارسیِ سه‌بخشی را بساز: اگر fa صریح داده شده همان؛ وگرنه از
+        [صاحب‌موضوع]-[موضوع]-[شمارهٔ‌تکرار] با حذفِ بخش‌های خالی."""
+        fa = str(data.get("fa") or "").strip()
+        if fa:
+            return fa
+        parts = [str(data.get(k) or "").strip()
+                 for k in ("ownerSubject", "topic", "repeatNo")]
+        return "-".join(p for p in parts if p)
+
+    def list_keywords(self):
+        """همهٔ پروژه‌های فعال: [{id, fa, en, ownerSubject, ..., taskCount}, ...]."""
+        with self.lock:
+            counts = {}
+            for row in self.con.execute(
+                    "SELECT keyword_id, COUNT(*) AS n FROM record "
+                    "WHERE type='task' AND active=1 AND keyword_id IS NOT NULL "
+                    "GROUP BY keyword_id").fetchall():
+                counts[row["keyword_id"]] = row["n"]
+            out = []
+            rows = self.con.execute(
+                "SELECT k.id, k.fa, k.en, k.owner_subject, k.topic, k.repeat_no, "
+                "k.internal, k.status, k.sales_tag, k.defined_at, k.ended_at, k.note "
+                "FROM keyword k JOIN record r ON r.id=k.id "
+                "WHERE r.type='keyword' AND r.active=1 "
+                "ORDER BY k.fa").fetchall()
+            for r in rows:
+                out.append({
+                    "id": r["id"], "fa": r["fa"] or "", "en": r["en"] or "",
+                    "ownerSubject": r["owner_subject"] or "",
+                    "topic": r["topic"] or "", "repeatNo": r["repeat_no"] or "",
+                    "internal": (None if r["internal"] is None else int(r["internal"])),
+                    "status": r["status"] or "", "salesTag": r["sales_tag"] or "",
+                    "definedAt": r["defined_at"] or "", "endedAt": r["ended_at"] or "",
+                    "note": r["note"] or "", "taskCount": counts.get(r["id"], 0)})
+            return out
+
+    def keyword_write(self, op, data, actor):
+        """ویرایشِ رجیسترِ پروژه. op ∈ add|update|delete. خروجی: نسخهٔ تازه."""
+        data = data or {}
+        now = int(time.time())
+        with self.lock:
+            if op == "add":
+                fa = self._compose_fa(data)
+                if not fa:
+                    raise ValueError("کلیدواژهٔ پروژه (دست‌کم یک بخش) لازم است")
+                dup = self.con.execute(
+                    "SELECT k.id FROM keyword k JOIN record r ON r.id=k.id "
+                    "WHERE k.fa=? AND r.active=1", (fa,)).fetchone()
+                if dup:
+                    raise ValueError("پروژه‌ای با همین کلیدواژه از قبل هست: %s" % fa)
+                kid = "k" + uuid.uuid4().hex[:12]
+                self.con.execute(
+                    "INSERT INTO record(id,type,title,created_by,created_at,"
+                    "updated_by,updated_at,active) VALUES(?,?,?,?,?,?,?,1)",
+                    (kid, "keyword", fa, actor, now, actor, now))
+                cols = ["id", "fa"]
+                vals = [kid, fa]
+                for key, col, knd in self.KEYWORD_COLS:
+                    if col == "fa":
+                        continue
+                    if key in data:
+                        cols.append(col)
+                        vals.append(self._coerce(knd, data.get(key)))
+                self.con.execute(
+                    "INSERT INTO keyword(%s) VALUES(%s)"
+                    % (",".join(cols), ",".join("?" * len(cols))), vals)
+            elif op == "update":
+                kid = str(data.get("id") or "")
+                if not kid:
+                    raise ValueError("id پروژه لازم است")
+                # تغییرِ کلیدواژهٔ فارسی → در کَشِ project کارهای متصل هم بازنویسی شود
+                if "fa" in data:
+                    newfa = str(data.get("fa") or "").strip()
+                    if not newfa:
+                        raise ValueError("کلیدواژه نمی‌تواند خالی باشد")
+                    dup = self.con.execute(
+                        "SELECT k.id FROM keyword k JOIN record r ON r.id=k.id "
+                        "WHERE k.fa=? AND r.active=1 AND k.id<>?",
+                        (newfa, kid)).fetchone()
+                    if dup:
+                        raise ValueError("کلیدواژهٔ تکراری: %s" % newfa)
+                    self.con.execute(
+                        "UPDATE task SET project=? WHERE id IN "
+                        "(SELECT id FROM record WHERE keyword_id=?)", (newfa, kid))
+                    self.con.execute(
+                        "UPDATE record SET title=? WHERE id=?", (newfa, kid))
+                fields, vals = [], []
+                for key, col, knd in self.KEYWORD_COLS:
+                    if key in data:
+                        fields.append("%s=?" % col)
+                        vals.append(self._coerce(knd, data.get(key)))
+                if fields:
+                    self.con.execute(
+                        "UPDATE keyword SET %s WHERE id=?" % ",".join(fields),
+                        vals + [kid])
+                self.con.execute(
+                    "UPDATE record SET updated_by=?,updated_at=? WHERE id=?",
+                    (actor, now, kid))
+            elif op == "delete":
+                kid = str(data.get("id") or "")
+                if not kid:
+                    raise ValueError("id پروژه لازم است")
+                # حذفِ منطقی: از انتخابگرها پنهان می‌شود؛ کارهای متصل متن/پیوندشان را
+                # نگه می‌دارند (یتیم نمی‌شوند).
+                self.con.execute(
+                    "UPDATE record SET active=0,updated_by=?,updated_at=? WHERE id=?",
+                    (actor, now, kid))
+            else:
+                raise ValueError("op پروژه نامعتبر: %s" % op)
+            v = self._bump()
+            self.con.commit()
+            return v
+
+    def ensure_project_keywords(self):
+        """مهاجرتِ خودکارِ یک‌باره: هر مقدارِ متنیِ project که هنوز به keyword وصل
+        نشده، به یک رکوردِ keyword تبدیل و کارها به آن وصل می‌شوند. ایدمپوتنت:
+        فقط کارهایی را دست می‌زند که keyword_id آن‌ها NULL است."""
+        with self.lock:
+            rows = self.con.execute(
+                "SELECT DISTINCT t.project AS p FROM task t "
+                "JOIN record r ON r.id=t.id "
+                "WHERE r.type='task' AND r.active=1 "
+                "AND t.project IS NOT NULL AND t.project<>'' "
+                "AND r.keyword_id IS NULL").fetchall()
+            changed = False
+            now = int(time.time())
+            for row in rows:
+                fa = row["p"]
+                kw = self.con.execute(
+                    "SELECT k.id FROM keyword k JOIN record r ON r.id=k.id "
+                    "WHERE k.fa=? AND r.active=1", (fa,)).fetchone()
+                if kw:
+                    kid = kw["id"]
+                else:
+                    kid = "k" + uuid.uuid4().hex[:12]
+                    self.con.execute(
+                        "INSERT INTO record(id,type,title,created_by,created_at,"
+                        "updated_by,updated_at,active) VALUES(?,?,?,?,?,?,?,1)",
+                        (kid, "keyword", fa, "migrate", now, "migrate", now))
+                    self.con.execute(
+                        "INSERT INTO keyword(id,fa,status) VALUES(?,?,?)",
+                        (kid, fa, "در حال اجرا"))
+                self.con.execute(
+                    "UPDATE record SET keyword_id=? WHERE keyword_id IS NULL "
+                    "AND type='task' AND id IN "
+                    "(SELECT id FROM task WHERE project=?)", (kid, fa))
+                changed = True
+            if changed:
+                self.con.commit()
+            return changed
 
     # ---------------------------------------------------------------- کاربران
     def list_users(self):

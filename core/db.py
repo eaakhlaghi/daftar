@@ -85,6 +85,40 @@ def parse_iso(s):
         return int(time.time())
 
 
+def gregorian_to_jalali(gy, gm, gd):
+    """تبدیلِ تاریخ میلادی → شمسی (الگوریتم استاندارد، فقط حساب)."""
+    g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = gy - 1600
+    gm2 = gm - 1
+    gd2 = gd - 1
+    g_day_no = 365 * gy2 + (gy2 + 3) // 4 - (gy2 + 99) // 100 + (gy2 + 399) // 400
+    g_day_no += g_d_m[gm2] + gd2
+    if gm > 2 and ((gy % 4 == 0 and gy % 100 != 0) or (gy % 400 == 0)):
+        g_day_no += 1
+    j_day_no = g_day_no - 79
+    j_np = j_day_no // 12053
+    j_day_no %= 12053
+    jy = 979 + 33 * j_np + 4 * (j_day_no // 1461)
+    j_day_no %= 1461
+    if j_day_no >= 366:
+        jy += (j_day_no - 1) // 365
+        j_day_no = (j_day_no - 1) % 365
+    if j_day_no < 186:
+        jm = 1 + j_day_no // 31
+        jd = 1 + j_day_no % 31
+    else:
+        jm = 7 + (j_day_no - 186) // 30
+        jd = 1 + (j_day_no - 186) % 30
+    return jy, jm, jd
+
+
+def current_jalali_yy():
+    """دو رقمِ آخرِ سالِ شمسیِ امروز (برای کدِ YY13NNNN)."""
+    now = datetime.date.today()
+    jy, _, _ = gregorian_to_jalali(now.year, now.month, now.day)
+    return "%02d" % (jy % 100)
+
+
 class Store:
     """دسترسی هم‌زمان‌امن به daftar.db. تمام متدها زیر یک قفلِ reentrant اجرا می‌شوند."""
 
@@ -114,6 +148,8 @@ class Store:
             self.con.commit()
         # مهاجرتِ خودکارِ پروژه‌های متنیِ موجود به نوع keyword (ایدمپوتنت)
         self.ensure_project_keywords()
+        # seedِ یک‌بارهٔ enumهای شخص (پیش‌اسم/نقش/نوع تماس/تاهل)
+        self.ensure_person_options()
 
     def _add_missing(self, table, cols):
         have = {r["name"] for r in
@@ -1162,6 +1198,238 @@ class Store:
             if changed:
                 self.con.commit()
             return changed
+
+    # ---------------------------------------------------------------- شخص (نوع person)
+    # نگاشتِ «کلید app.js» → «ستونِ person» (نوع: text|int|intnull)
+    PERSON_COLS = [
+        ("kind",           "kind",            "text"),
+        ("prefix",         "prefix",          "text"),
+        ("firstName",      "first_name",      "text"),
+        ("lastName",       "last_name",       "text"),
+        ("fatherName",     "father_name",     "text"),
+        ("birthDate",      "birth_date",      "text"),
+        ("note",           "note",            "text"),
+        ("legacyCode",     "legacy_code",     "text"),
+        ("nationalCode",   "national_code",   "text"),
+        ("educationLevel", "education_level", "text"),
+        ("educationField", "education_field", "text"),
+        ("howKnown",       "how_known",       "text"),
+        ("orgNationalId",  "org_national_id", "text"),
+        ("econCode",       "econ_code",       "text"),
+        ("sealPath",       "seal_path",       "text"),
+        ("logoPath",       "logo_path",       "text"),
+        ("workAddr",       "work_addr",       "text"),
+        ("workPostal",     "work_postal",     "text"),
+        ("homeAddr",       "home_addr",       "text"),
+        ("homePostal",     "home_postal",     "text"),
+        ("marital",        "marital",         "text"),
+        ("childrenCount",  "children_count",  "intnull"),
+        ("personalPhoto",  "personal_photo",  "text"),
+        ("idcardPath",     "idcard_path",     "text"),
+        ("birthcertPath",  "birthcert_path",  "text"),
+        ("eduDocPath",     "edu_doc_path",    "text"),
+        ("signaturePath",  "signature_path",  "text"),
+        ("insuranceStart", "insurance_start", "text"),
+        ("insuranceEnd",   "insurance_end",   "text"),
+        ("insuranceNo",    "insurance_no",    "text"),
+    ]
+
+    PERSON_OPTION_DEFAULTS = {
+        "person.prefix": ("پیش‌اسم",
+            ["آقای", "خانم", "آقای دکتر", "خانم دکتر", "آقای مهندس", "خانم مهندس"]),
+        "person.role": ("نقش شخص",
+            ["مشتری", "تأمین‌کننده", "همکار", "رقیب", "سازمان دولتی", "پرسنل"]),
+        "person.contact_kind": ("نوع راه ارتباطی",
+            ["موبایل", "تلفن محل کار", "تلفن محل سکونت", "فکس", "ایمیل", "تلگرام",
+             "واتس‌آپ", "لینکدین", "وب‌سایت", "شماره شبا", "شماره حساب",
+             "شماره کارت بانکی"]),
+        "person.marital": ("وضعیت تاهل", ["مجرد", "متاهل"]),
+    }
+
+    def ensure_person_options(self):
+        """seedِ یک‌بارهٔ enumهای شخص (اگر مجموعه خالی بود). ایدمپوتنت."""
+        with self.lock:
+            changed = False
+            for key, (title, vals) in self.PERSON_OPTION_DEFAULTS.items():
+                self.con.execute(
+                    "INSERT OR IGNORE INTO option_set(key,title) VALUES(?,?)",
+                    (key, title))
+                n = self.con.execute(
+                    "SELECT COUNT(*) AS n FROM option WHERE set_key=?",
+                    (key,)).fetchone()["n"]
+                if not n:
+                    for i, v in enumerate(vals):
+                        self.con.execute(
+                            "INSERT INTO option(set_key,value,label,ord,active) "
+                            "VALUES(?,?,?,?,1)", (key, v, v, i))
+                    changed = True
+            if changed:
+                self.con.commit()
+            return changed
+
+    @staticmethod
+    def _person_display(d, existing):
+        """نام نمایشی: حقوقی → نام سازمان (last_name)؛ حقیقی → پیش‌اسم+نام+نام‌خانوادگی."""
+        def g(k, col):
+            return str((d[k] if k in d else (existing or {}).get(col) or "") or "").strip()
+        kind = g("kind", "kind") or "حقیقی"
+        if kind == "حقوقی":
+            return g("lastName", "last_name") or g("firstName", "first_name")
+        parts = [g("prefix", "prefix"), g("firstName", "first_name"),
+                 g("lastName", "last_name")]
+        return " ".join(p for p in parts if p)
+
+    def _next_person_code(self, yy):
+        """کدِ تازهٔ YY13NNNN (سریال per سال؛ ارقام لاتین برای مرتب‌سازی)."""
+        pfx = "%s13" % yy
+        row = self.con.execute(
+            "SELECT id FROM record WHERE type='person' AND id LIKE ? "
+            "ORDER BY id DESC LIMIT 1", (pfx + "%",)).fetchone()
+        nxt = 1
+        if row and len(row["id"]) == 8 and row["id"][:4] == pfx and row["id"][4:].isdigit():
+            nxt = int(row["id"][4:]) + 1
+        return "%s%04d" % (pfx, nxt)
+
+    def _write_person_children(self, pid, d):
+        """جایگزینیِ کاملِ تماس‌ها و رابطه‌های سازمانی اگر در داده آمده باشند."""
+        if "contacts" in d:
+            self.con.execute("DELETE FROM person_contact WHERE person_id=?", (pid,))
+            for i, c in enumerate(d.get("contacts") or []):
+                self.con.execute(
+                    "INSERT INTO person_contact(person_id,kind,value,label,is_primary,ord)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (pid, str(c.get("kind") or ""), str(c.get("value") or ""),
+                     str(c.get("label") or ""), 1 if c.get("isPrimary") else 0,
+                     int(c.get("ord", i))))
+        if "orgLinks" in d:
+            old = [r["id"] for r in self.con.execute(
+                "SELECT id FROM org_link WHERE person_id=?", (pid,)).fetchall()]
+            if old:
+                qs = ",".join("?" * len(old))
+                self.con.execute(
+                    "DELETE FROM org_link_role WHERE link_id IN (%s)" % qs, old)
+                self.con.execute("DELETE FROM org_link WHERE person_id=?", (pid,))
+            for lk in d.get("orgLinks") or []:
+                org_id = str(lk.get("orgId") or "").strip()
+                if not org_id:
+                    continue
+                cur = self.con.execute(
+                    "INSERT INTO org_link(person_id,org_id,post,unit,start_date,"
+                    "end_date,note) VALUES(?,?,?,?,?,?,?)",
+                    (pid, org_id, str(lk.get("post") or ""), str(lk.get("unit") or ""),
+                     str(lk.get("startDate") or ""), str(lk.get("endDate") or ""),
+                     str(lk.get("note") or "")))
+                lid = cur.lastrowid
+                seen = set()
+                for role in (lk.get("roles") or []):
+                    role = str(role or "").strip()
+                    if role and role not in seen:
+                        seen.add(role)
+                        self.con.execute(
+                            "INSERT OR IGNORE INTO org_link_role(link_id,role) "
+                            "VALUES(?,?)", (lid, role))
+
+    def list_persons(self):
+        """همهٔ اشخاصِ فعال با تماس‌ها و رابطه‌های سازمانی (+نقش)."""
+        with self.lock:
+            # تماس‌ها per شخص
+            contacts = {}
+            for r in self.con.execute(
+                    "SELECT id,person_id,kind,value,label,is_primary,ord "
+                    "FROM person_contact ORDER BY person_id, ord, id").fetchall():
+                contacts.setdefault(r["person_id"], []).append({
+                    "id": r["id"], "kind": r["kind"] or "", "value": r["value"] or "",
+                    "label": r["label"] or "", "isPrimary": bool(r["is_primary"]),
+                    "ord": r["ord"]})
+            # نقش‌ها per رابطه
+            roles = {}
+            for r in self.con.execute(
+                    "SELECT link_id, role FROM org_link_role").fetchall():
+                roles.setdefault(r["link_id"], []).append(r["role"])
+            links = {}
+            for r in self.con.execute(
+                    "SELECT id,person_id,org_id,post,unit,start_date,end_date,note "
+                    "FROM org_link ORDER BY person_id, id").fetchall():
+                links.setdefault(r["person_id"], []).append({
+                    "id": r["id"], "orgId": r["org_id"], "post": r["post"] or "",
+                    "unit": r["unit"] or "", "startDate": r["start_date"] or "",
+                    "endDate": r["end_date"] or "", "note": r["note"] or "",
+                    "roles": roles.get(r["id"], [])})
+            out = []
+            cols = ", ".join("p." + c for _, c, _ in self.PERSON_COLS)
+            for r in self.con.execute(
+                    "SELECT p.id, p.display_name, %s "
+                    "FROM person p JOIN record r ON r.id=p.id "
+                    "WHERE r.type='person' AND r.active=1 "
+                    "ORDER BY p.display_name" % cols).fetchall():
+                rec = {"id": r["id"], "displayName": r["display_name"] or ""}
+                for key, col, _ in self.PERSON_COLS:
+                    rec[key] = r[col]
+                rec["contacts"] = contacts.get(r["id"], [])
+                rec["orgLinks"] = links.get(r["id"], [])
+                out.append(rec)
+            return out
+
+    def person_write(self, op, data, actor):
+        """ویرایشِ نوع شخص. op ∈ add|update|delete. خروجی: نسخهٔ تازه."""
+        data = data or {}
+        now = int(time.time())
+        with self.lock:
+            if op == "add":
+                yy = str(data.get("yy") or current_jalali_yy())
+                pid = self._next_person_code(yy)
+                disp = self._person_display(data, None)
+                self.con.execute(
+                    "INSERT INTO record(id,type,title,created_by,created_at,"
+                    "updated_by,updated_at,active) VALUES(?,?,?,?,?,?,?,1)",
+                    (pid, "person", disp, actor, now, actor, now))
+                cols, vals = ["id", "display_name"], [pid, disp]
+                for key, col, knd in self.PERSON_COLS:
+                    if key in data:
+                        cols.append(col)
+                        vals.append(self._coerce(knd, data.get(key)))
+                self.con.execute(
+                    "INSERT INTO person(%s) VALUES(%s)"
+                    % (",".join(cols), ",".join("?" * len(cols))), vals)
+                self._write_person_children(pid, data)
+                self._audit(pid, actor, "create", None, None, disp, now)
+            elif op == "update":
+                pid = str(data.get("id") or "")
+                if not pid:
+                    raise ValueError("id شخص لازم است")
+                existing = self.con.execute(
+                    "SELECT * FROM person WHERE id=?", (pid,)).fetchone()
+                existing = dict(existing) if existing else {}
+                fields, vals = [], []
+                for key, col, knd in self.PERSON_COLS:
+                    if key in data:
+                        fields.append("%s=?" % col)
+                        vals.append(self._coerce(knd, data.get(key)))
+                # نام نمایشی را اگر بخشی از نام/ماهیت تغییر کرد بازمحاسبه کن
+                disp = self._person_display(data, existing)
+                fields.append("display_name=?"); vals.append(disp)
+                if fields:
+                    self.con.execute(
+                        "UPDATE person SET %s WHERE id=?" % ",".join(fields),
+                        vals + [pid])
+                self.con.execute(
+                    "UPDATE record SET title=?,updated_by=?,updated_at=? WHERE id=?",
+                    (disp, actor, now, pid))
+                self._write_person_children(pid, data)
+                self._audit(pid, actor, "edit", None, None, disp, now)
+            elif op == "delete":
+                pid = str(data.get("id") or "")
+                if not pid:
+                    raise ValueError("id شخص لازم است")
+                self.con.execute(
+                    "UPDATE record SET active=0,updated_by=?,updated_at=? WHERE id=?",
+                    (actor, now, pid))
+                self._audit(pid, actor, "delete", None, None, None, now)
+            else:
+                raise ValueError("op شخص نامعتبر: %s" % op)
+            v = self._bump()
+            self.con.commit()
+            return v
 
     # ---------------------------------------------------------------- کاربران
     def list_users(self):

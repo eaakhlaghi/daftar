@@ -210,7 +210,7 @@ def may_write(u, op, path, data):
 
     if (path.startswith("config/") or path.startswith("options/")
             or path.startswith("unit/") or path.startswith("umember/")
-            or path.startswith("keyword/")):
+            or path.startswith("keyword/") or path.startswith("person/")):
         return False, None, "این بخش فقط به دست مالک تغییر می‌کند."
 
     # گذارهای گردش‌کار (flow/<tid>)
@@ -331,6 +331,7 @@ def state_for(u):
                        for x in allu]
         out["units"] = store.list_units()             # چارت (فقط مالک)
         out["umembers"] = store.list_unit_members()   # عضویت‌ها (فقط مالک)
+        out["persons"] = store.list_persons()         # دفترچهٔ اشخاص (فقط مالک)
     return out
 
 
@@ -702,13 +703,14 @@ class H(BaseHTTPRequestHandler):
                 is_flow = path.startswith("flow/")
                 is_timer = path.startswith("timer/")
                 is_kw = path.startswith("keyword/")
+                is_person = path.startswith("person/")
                 if is_opt:
                     valid_ops = ("add", "update", "delete", "reorder")
                 elif is_unit:
                     valid_ops = ("add", "rename", "move", "delete", "reorder")
                 elif is_umem:
                     valid_ops = ("set", "remove")
-                elif is_kw:
+                elif is_kw or is_person:
                     valid_ops = ("add", "update", "delete")
                 elif is_flow or is_timer:
                     valid_ops = ("do",)
@@ -718,7 +720,7 @@ class H(BaseHTTPRequestHandler):
                     return self._json(400, {"error": "bad op"})
                 if not (path.startswith("tasks/") or path.startswith("config/")
                         or is_opt or is_unit or is_umem or is_flow or is_timer
-                        or is_kw):
+                        or is_kw or is_person):
                     return self._json(400, {"error": "bad path"})
                 ok, clean, msg = may_write(u, op, path, data)
                 if not ok:
@@ -744,6 +746,8 @@ class H(BaseHTTPRequestHandler):
                         v = store.umember_write(op, data or {})
                     elif kind == "keyword":
                         v = store.keyword_write(op, data or {}, u.get("name", ""))
+                    elif kind == "person":
+                        v = store.person_write(op, data or {}, u.get("name", ""))
                     elif kind == "flow":
                         v = store.task_transition(
                             key, (data or {}).get("action", ""), u.get("name", ""),

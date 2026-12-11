@@ -13,7 +13,7 @@
 ---
 
 ## ۱. اصل محوری
-یک **پایگاه دادهٔ واحد (SQLite)** و چند **منظر** روی همان داده. هر موجودیت (کار، کلیدواژه، شخص، نامه، جلسه، فاکتور، کالا …) **یک «نوع رکورد»** روی یک هستهٔ مشترک است، نه برنامهٔ جدا. مرجع تأییدشده: «ورکت» و «CXM» (یک موتور، دو محصول) و DB_Map. چارچوبِ کاملِ «یک واحد، چند منظر» (چهار محور + محورِ عرضیِ واحد/حوزه): `docs/architecture.md`.
+یک **پایگاه دادهٔ واحد (SQLite)** و چند **منظر** روی همان داده. هر موجودیت (کار، کلیدواژه، شخص، نامه، جلسه، فاکتور، کالا …) **یک «نوع رکورد»** روی یک هستهٔ مشترک است، نه برنامهٔ جدا. مرجع تأییدشده: «ورکت» و «CXM» (یک موتور، دو محصول) و DB_Map. چارچوبِ کاملِ «یک واحد، چند منظر» (چهار محور + محورِ عرضیِ واحد/حوزه): `docs/architecture.md`. مرجعِ فیلدهای هر نوعِ رکورد (مرجع، نه قفل‌شده؛ قبل از ساختِ هر نوع بازبینی می‌شود): `docs/db-map.md`.
 
 ## ۲. چیدمان کد (ماژولار)
 ```
@@ -22,7 +22,7 @@ core/   db.py  records.py  access.py  workflow.py  views.py  options.py  excel.p
 types/  task.py  keyword.py  (بعداً person.py، letter.py، …)
 web/    index.html  app.css  app.js
 db/     schema.sql   migrate_from_json.py
-docs/   _INDEX.md  architecture.md  task.md  keyword.md  person.md  …
+docs/   _INDEX.md  architecture.md  db-map.md  task.md  keyword.md  person.md  …
 daftar.db            ← دیتابیس (در .gitignore)
 ```
 

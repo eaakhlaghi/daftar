@@ -5050,6 +5050,57 @@
   Array.prototype.forEach.call(document.querySelectorAll(".pclose"), function(b){
     b.addEventListener("click", function(){ closeToolPanels(null); });
   });
+
+  /* ----- گام ۶a: قابِ ناوبری — سایدبار + روترِ ماژول -----
+     نماها را فقط با کلاسِ body عوض می‌کند و به پنهان‌سازیِ نقش‌محورِ addzone دست نمی‌زند. */
+  (function wireShell(){
+    var sidebar = $("sidebar"); if(!sidebar) return;
+    var titleEl = $("mod-title"), soonTitle = $("soon-title");
+    function setView(v){
+      var b = document.body;
+      b.classList.remove("view-tasks","view-panel","view-soon");
+      b.classList.add("view-" + v);
+    }
+    function setActive(key){
+      var items = sidebar.querySelectorAll(".navitem");
+      for(var i=0;i<items.length;i++){
+        items[i].setAttribute("aria-current", items[i].getAttribute("data-key")===key ? "page" : "false");
+      }
+    }
+    function goModule(el){
+      if(!el) return;
+      var key = el.getAttribute("data-key");
+      var label = el.getAttribute("data-label") || (el.textContent || "").trim();
+      var act = el.getAttribute("data-act") || "soon";
+      setActive(key);
+      if(titleEl) titleEl.textContent = label;
+      closeToolPanels(null);
+      if(act === "tasks"){ setView("tasks"); }
+      else if(act.indexOf("panel:") === 0){ setView("panel"); openToolPanel(act.slice(6)); }
+      else { setView("soon"); if(soonTitle) soonTitle.textContent = label; }
+      document.body.classList.remove("nav-open");
+      try { if(key) location.hash = "#m/" + key; } catch(e){}
+      try { window.scrollTo(0,0); } catch(e){}
+    }
+    sidebar.addEventListener("click", function(ev){
+      var el = ev.target && ev.target.closest ? ev.target.closest(".navitem") : null;
+      if(el){ ev.preventDefault(); goModule(el); }
+    });
+    var burger = $("navtoggle");
+    if(burger) burger.addEventListener("click", function(){ document.body.classList.toggle("nav-open"); });
+    /* بستنِ منوی موبایل با کلیک بیرون */
+    document.addEventListener("click", function(ev){
+      if(!document.body.classList.contains("nav-open")) return;
+      if(sidebar.contains(ev.target) || (burger && burger.contains(ev.target))) return;
+      document.body.classList.remove("nav-open");
+    });
+    /* ماژولِ اولیه: از hash یا پیش‌فرضِ «وظایف» */
+    var startKey = "tasks";
+    try { var h = (location.hash||"").match(/^#m\/(.+)$/); if(h) startKey = h[1]; } catch(e){}
+    var startEl = sidebar.querySelector('.navitem[data-key="' + startKey + '"]')
+               || sidebar.querySelector('.navitem[data-key="tasks"]');
+    goModule(startEl);
+  })();
   /* تاریخ که عوض شود، «امروز» هم باید عوض شود */
   setInterval(function(){ try { renderToday(); } catch(e){} }, 60000);
 

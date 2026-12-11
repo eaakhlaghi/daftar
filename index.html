@@ -10,14 +10,79 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<div class="appshell">
+
+<aside id="sidebar" class="sidebar" aria-label="ناوبری">
+  <div class="brand"><span class="logo">د</span><span>سامانهٔ یکپارچه</span></div>
+
+  <button type="button" class="navitem" data-key="dashboard" data-label="میز‌کار" data-act="soon"><span class="ic">📊</span>میز‌کار</button>
+  <button type="button" class="navitem" data-key="tasks" data-label="وظایف" data-act="tasks"><span class="ic">✅</span>وظایف</button>
+  <button type="button" class="navitem" data-key="projects" data-label="پروژه‌ها" data-act="panel:kwpanel"><span class="ic">📁</span>پروژه‌ها</button>
+  <button type="button" class="navitem" data-key="persons" data-label="اشخاص" data-act="panel:personspanel"><span class="ic">👤</span>اشخاص</button>
+  <button type="button" class="navitem" data-key="reports" data-label="گزارش‌ها" data-act="soon"><span class="ic">📈</span>گزارش‌ها</button>
+
+  <details class="navgrp"><summary>دبیرخانه</summary>
+    <button type="button" class="navitem" data-key="letters" data-label="نامه‌ها" data-act="soon"><span class="ic">✉️</span>نامه‌ها</button>
+    <button type="button" class="navitem" data-key="minutes" data-label="صورت‌جلسات" data-act="soon"><span class="ic">📝</span>صورت‌جلسات</button>
+    <button type="button" class="navitem" data-key="parcels" data-label="مرسولات" data-act="soon"><span class="ic">📮</span>مرسولات</button>
+  </details>
+
+  <details class="navgrp"><summary>اداری</summary>
+    <button type="button" class="navitem" data-key="hrforms" data-label="فرم‌های پرسنلی" data-act="soon"><span class="ic">🧾</span>فرم‌های پرسنلی</button>
+    <button type="button" class="navitem" data-key="contracts" data-label="قراردادها" data-act="soon"><span class="ic">📜</span>قراردادها</button>
+    <button type="button" class="navitem" data-key="refdocs" data-label="اسناد مرجع" data-act="soon"><span class="ic">📚</span>اسناد مرجع</button>
+  </details>
+
+  <details class="navgrp"><summary>مالی</summary>
+    <button type="button" class="navitem" data-key="inv-sell" data-label="فاکتور فروش" data-act="soon"><span class="ic">💵</span>فاکتور فروش</button>
+    <button type="button" class="navitem" data-key="inv-buy" data-label="فاکتور خرید" data-act="soon"><span class="ic">🧾</span>فاکتور خرید</button>
+    <button type="button" class="navitem" data-key="cheques" data-label="چک / سفته" data-act="soon"><span class="ic">🏦</span>چک / سفته</button>
+    <button type="button" class="navitem" data-key="banktx" data-label="تراکنش بانک" data-act="soon"><span class="ic">💳</span>تراکنش بانک</button>
+  </details>
+
+  <details class="navgrp"><summary>بازرگانی</summary>
+    <button type="button" class="navitem" data-key="proforma" data-label="پیش‌فاکتور" data-act="soon"><span class="ic">📄</span>پیش‌فاکتور</button>
+    <button type="button" class="navitem" data-key="buyreq" data-label="درخواست خرید" data-act="soon"><span class="ic">🛒</span>درخواست خرید</button>
+    <button type="button" class="navitem" data-key="payreq" data-label="درخواست پرداخت" data-act="soon"><span class="ic">💰</span>درخواست پرداخت</button>
+    <button type="button" class="navitem" data-key="proposal" data-label="پروپوزال" data-act="soon"><span class="ic">📑</span>پروپوزال</button>
+  </details>
+
+  <details class="navgrp"><summary>تولید و کیفیت</summary>
+    <button type="button" class="navitem" data-key="prodreq" data-label="درخواست تولید" data-act="soon"><span class="ic">🏭</span>درخواست تولید</button>
+    <button type="button" class="navitem" data-key="prodproc" data-label="فرآیند تولید" data-act="soon"><span class="ic">⚙️</span>فرآیند تولید</button>
+    <button type="button" class="navitem" data-key="calib" data-label="کالیبراسیون" data-act="soon"><span class="ic">📐</span>کالیبراسیون</button>
+    <button type="button" class="navitem" data-key="qc" data-label="کنترل کیفیت" data-act="soon"><span class="ic">🔬</span>کنترل کیفیت</button>
+  </details>
+
+  <details class="navgrp"><summary>کالا و انبار</summary>
+    <button type="button" class="navitem" data-key="product" data-label="مدل کالا" data-act="soon"><span class="ic">📦</span>مدل کالا</button>
+    <button type="button" class="navitem" data-key="goods" data-label="کالا" data-act="soon"><span class="ic">🔖</span>کالا</button>
+    <button type="button" class="navitem" data-key="whtx" data-label="تراکنش انبار" data-act="soon"><span class="ic">🚚</span>تراکنش انبار</button>
+  </details>
+
+  <details class="navgrp"><summary>مدیریت</summary>
+    <button type="button" class="navitem" data-key="orgchart" data-label="چارت سازمانی" data-act="panel:accesspanel"><span class="ic">🧭</span>چارت سازمانی</button>
+    <button type="button" class="navitem" data-key="timesheet" data-label="تایم‌شیت" data-act="soon"><span class="ic">⏱️</span>تایم‌شیت</button>
+  </details>
+
+  <details class="navgrp owned"><summary>مدیریت سیستم</summary>
+    <button type="button" class="navitem" data-key="cfg-cats" data-label="دسته‌ها" data-act="panel:catspanel"><span class="ic">🗂️</span>دسته‌ها</button>
+    <button type="button" class="navitem" data-key="cfg-opts" data-label="گزینه‌ها" data-act="panel:optspanel"><span class="ic">🎛️</span>گزینه‌ها</button>
+    <button type="button" class="navitem" data-key="cfg-access" data-label="سلسله‌مراتب و دسترسی" data-act="panel:accesspanel"><span class="ic">🔐</span>سلسله‌مراتب و دسترسی</button>
+    <button type="button" class="navitem" data-key="cfg-dash" data-label="تنظیمات داشبورد" data-act="panel:dashpanel"><span class="ic">⚙️</span>تنظیمات داشبورد</button>
+  </details>
+</aside>
+
 <div class="wrap">
 
 <header class="top">
   <a href="logout" id="top-logout" class="toplogout" title="خروج از حساب">خروج ⎋</a>
+  <button type="button" id="navtoggle" class="navtoggle" aria-label="منو">☰</button>
   <div>
     <h1>دفتر کارهای احسان</h1>
     <p class="sub">کار، اولویت، مهلت شمسی، شخص مربوط، پیشرفت، یادآور و تکرار — هر صبح در بریفینگ خوانده می‌شود.</p>
   </div>
+  <span id="mod-title" class="modtitle"></span>
   <div class="counts" id="counts"></div>
 </header>
 
@@ -156,6 +221,12 @@
 </div>
 <aside class="todaypanel" id="today" aria-label="وضعیت امروز"></aside>
 </div>
+
+<section id="mod-soon" class="soonmod" aria-label="ماژول در دست ساخت">
+  <div class="big" id="soon-title">به‌زودی</div>
+  <div class="sub2">این ماژول روی همان هستهٔ یکپارچه ساخته می‌شود؛ هنوز آماده نیست.</div>
+  <div class="soonbadge">به‌زودی ⏳</div>
+</section>
 
 <div class="addbar help" id="helppanel" hidden>
   <div class="panel card">
@@ -342,7 +413,8 @@
   یادآورها بالای همین صفحه و بعدازظهر روی گوشی می‌آیند.
 </footer>
 
-</div>
+</div><!-- /wrap -->
+</div><!-- /appshell -->
 
 <script src="app.js"></script>
 </body>

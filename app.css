@@ -413,8 +413,10 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 /* روترِ نما: فقط با کلاسِ body — به منطقِ نقش (پنهان‌سازیِ addzone برای اعضا) دست نمی‌زند */
 #mod-soon{display:none}
 body.view-soon #mod-soon{display:block}
-body.view-soon .layout,body.view-panel .layout{display:none!important}
-body.view-soon #addzone{display:none!important}
+body.view-soon .layout,body.view-panel .layout,body.view-persons .layout{display:none!important}
+body.view-soon #addzone,body.view-persons #addzone{display:none!important}
+.appmod{display:none}
+body.view-persons #mod-persons{display:block}
 .soonmod{padding:52px 20px;text-align:center;border:1px dashed var(--line);border-radius:var(--radius);
   background:var(--surface);margin-top:8px}
 .soonmod .big{font-size:21px;font-weight:700;margin-bottom:8px}
@@ -428,4 +430,52 @@ body.view-soon #addzone{display:none!important}
   body.nav-open .sidebar{transform:none}
   .navtoggle{display:inline-block}
   .appshell>.wrap{padding:14px 12px 56px}
+}
+
+/* ===== گام ۶c: ماژولِ اشخاص ===== */
+.pm-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.pm-head .sp{flex:1}
+.pm-ttl{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:700}
+.pm-count{background:var(--surface-2);color:var(--muted);font-size:12px;padding:2px 9px;border-radius:999px}
+.pm-search{position:relative}
+.pm-search input{width:240px;padding-inline-start:30px}
+.pm-search .mg{position:absolute;inset-inline-start:9px;top:8px;color:var(--muted);font-size:14px;pointer-events:none}
+.pm-add{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+.pm-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.pm-chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;
+  padding:5px 13px;font-size:13px;color:var(--muted);cursor:pointer}
+.pm-chip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:500}
+.pm-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px;align-items:start}
+.pm-list{display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow:auto;padding-inline-end:2px}
+.pm-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--radius);
+  border:1px solid var(--line);background:var(--surface);cursor:pointer;text-align:start;width:100%}
+.pm-row:hover{border-color:var(--accent)}
+.pm-row[aria-selected="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.pm-ava{width:36px;height:36px;border-radius:50%;background:var(--surface-2);color:var(--muted);
+  display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:500;flex:0 0 auto}
+.pm-row[aria-selected="true"] .pm-ava{background:var(--accent);color:#fff}
+.pm-main{flex:1;min-width:0}
+.pm-name{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.pm-meta{font-size:11px;color:var(--muted);flex:0 0 auto}
+.pm-tag{font-size:11px;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:0 5px;margin-inline-start:4px}
+.pm-detail{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;position:sticky;top:8px}
+.pm-dhead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.pm-dhead .pm-ava{width:46px;height:46px;background:var(--accent);color:#fff;font-size:15px}
+.pm-dname{font-size:16px;font-weight:500}
+.pm-dcodes{font-size:12px;color:var(--muted);margin:2px 0 0}
+.pm-sec{font-size:12px;color:var(--muted);margin:14px 0 6px}
+.pm-ctab{width:100%;font-size:13px;border-collapse:collapse}
+.pm-ctab td{padding:3px 0}
+.pm-ctab td.k{color:var(--muted)}
+.pm-ctab td.v{text-align:end;color:var(--accent)}
+.pm-org{display:flex;align-items:center;justify-content:space-between;background:var(--surface-2);
+  border-radius:var(--radius);padding:7px 10px;margin-bottom:6px}
+.pm-org .role{font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 10px}
+.pm-note{font-size:13px;color:var(--muted);line-height:1.7}
+.pm-empty{color:var(--muted);font-size:14px;text-align:center;padding:40px 10px}
+@media (max-width:860px){
+  .pm-grid{grid-template-columns:1fr}
+  .pm-detail{position:static}
+  .pm-search input{width:100%}
 }

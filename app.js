@@ -3791,7 +3791,10 @@
   }
   function personWrite(op, data){
     return db.batch([{op:op, path:"person/" + (data && data.id ? data.id : ""), data:data || {}}])
-      .then(function(){ if(!$("personspanel").hidden) renderPersons(); }, onWriteError);
+      .then(function(){
+        if(!$("personspanel").hidden) renderPersons();
+        if(document.body.classList.contains("view-persons")){ pmState.editing = false; renderPersonsModule(); }
+      }, onWriteError);
   }
   function mkInput(ph, val, cls){
     var i = document.createElement("input"); i.type = "text";
@@ -3835,8 +3838,8 @@
       });
     renderPersonEditor(null);
   }
-  function renderPersonEditor(p){
-    var box = $("personadd"); if(!box) return;
+  function renderPersonEditor(p, boxArg, onCancel){
+    var box = boxArg || $("personadd"); if(!box) return;
     box.innerHTML = "";
     var editing = !!p;
     var h = document.createElement("h4"); h.className = "sect";
@@ -3943,12 +3946,187 @@
       else personWrite("add", d).then(function(){ renderPersonEditor(null); });
     });
     bar.appendChild(save);
-    if(editing){
+    if(editing || onCancel){
       var cancel = document.createElement("button"); cancel.type="button"; cancel.className="mini"; cancel.textContent="انصراف";
-      cancel.addEventListener("click", function(){ renderPersonEditor(null); });
+      cancel.addEventListener("click", function(){ if(onCancel) onCancel(); else renderPersonEditor(null, boxArg); });
       bar.appendChild(cancel);
     }
     box.appendChild(bar);
+  }
+
+  /* ----- گام ۶c: ماژولِ تمام‌صفحهٔ اشخاص ----- */
+  var pmState = {q:"", kind:"all", selId:null, editing:false};
+  function pmEl(tag, cls, txt){
+    var e = document.createElement(tag);
+    if(cls) e.className = cls;
+    if(txt != null) e.textContent = txt;
+    return e;
+  }
+  function pmPersonById(id){
+    for(var i=0;i<PERSONS.length;i++){ if(PERSONS[i].id === id) return PERSONS[i]; }
+    return null;
+  }
+  function pmOrgName(orgId){
+    var o = pmPersonById(orgId);
+    return o ? (o.displayName || orgId) : orgId;
+  }
+  function pmInitials(p){
+    var s = (p.displayName || p.firstName || p.lastName || "").trim();
+    if(!s) return "؟";
+    var parts = s.split(/\s+/);
+    if(parts.length >= 2) return (parts[0].charAt(0) + "." + parts[1].charAt(0));
+    return parts[0].slice(0,2);
+  }
+  function pmPrimary(p){
+    var cs = p.contacts || [];
+    return cs.filter(function(c){ return c.isPrimary; })[0] || cs[0] || null;
+  }
+  function pmRoleSummary(p){
+    var ls = p.orgLinks || [];
+    if(!ls.length) return "— بدون سازمان";
+    var l = ls[0], bits = [pmOrgName(l.orgId)];
+    if(l.post) bits.push(l.post);
+    else if((l.roles||[]).length) bits.push(l.roles.join("، "));
+    return bits.join(" · ");
+  }
+  function pmFiltered(){
+    var q = pmState.q.trim().toLowerCase();
+    return PERSONS.filter(function(p){
+      if(pmState.kind !== "all" && (p.kind||"حقیقی") !== pmState.kind) return false;
+      if(!q) return true;
+      var hay = [p.displayName, p.firstName, p.lastName, p.note];
+      (p.contacts||[]).forEach(function(c){ hay.push(c.value); });
+      (p.orgLinks||[]).forEach(function(l){ hay.push(pmOrgName(l.orgId)); hay.push(l.post); (l.roles||[]).forEach(function(r){ hay.push(r); }); });
+      return hay.join(" ").toLowerCase().indexOf(q) >= 0;
+    }).sort(function(a,b){ return (a.displayName||"").localeCompare(b.displayName||"","fa"); });
+  }
+  function renderPersonsModule(){
+    var root = $("mod-persons"); if(!root) return;
+    root.hidden = false;
+    root.innerHTML = "";
+
+    var head = pmEl("div","pm-head");
+    var ttl = pmEl("div","pm-ttl");
+    ttl.appendChild(pmEl("span",null,"اشخاص"));
+    ttl.appendChild(pmEl("span","pm-count", toFa(PERSONS.length)));
+    head.appendChild(ttl);
+    head.appendChild(pmEl("div","sp"));
+    var sw = pmEl("div","pm-search");
+    sw.appendChild(pmEl("span","mg","⌕"));
+    var si = document.createElement("input"); si.type="text"; si.placeholder="جست‌وجوی نام، سازمان، تلفن…"; si.value = pmState.q;
+    si.addEventListener("input", function(){ pmState.q = si.value; pmRefreshList(); });
+    sw.appendChild(si); head.appendChild(sw);
+    var add = pmEl("button","pm-add","＋ افزودن شخص");
+    add.type="button";
+    add.addEventListener("click", function(){ pmState.selId=null; pmState.editing=true; pmRefreshDetail(); });
+    head.appendChild(add);
+    root.appendChild(head);
+
+    var filt = pmEl("div","pm-filters");
+    [["all","همه"],["حقیقی","حقیقی"],["حقوقی","حقوقی"]].forEach(function(f){
+      var c = pmEl("button","pm-chip",f[1]); c.type="button";
+      c.setAttribute("aria-pressed", pmState.kind===f[0] ? "true":"false");
+      c.addEventListener("click", function(){ pmState.kind=f[0]; pmState.selId=null; renderPersonsModule(); });
+      filt.appendChild(c);
+    });
+    root.appendChild(filt);
+
+    var grid = pmEl("div","pm-grid");
+    var listBox = pmEl("div","pm-list"); listBox.id="pm-listbox";
+    var detBox = pmEl("div"); detBox.id="pm-detailbox";
+    grid.appendChild(listBox); grid.appendChild(detBox);
+    root.appendChild(grid);
+
+    pmRefreshList();
+    pmRefreshDetail();
+  }
+  function pmRefreshList(){
+    var box = $("pm-listbox"); if(!box) return;
+    box.innerHTML = "";
+    var rows = pmFiltered();
+    if(!rows.length){ box.appendChild(pmEl("p","pm-empty","موردی یافت نشد.")); return; }
+    if(pmState.selId && !pmPersonById(pmState.selId)) pmState.selId = null;
+    rows.forEach(function(p){
+      var row = pmEl("button","pm-row"); row.type="button";
+      row.setAttribute("aria-selected", pmState.selId===p.id ? "true":"false");
+      row.appendChild(pmEl("span","pm-ava", pmInitials(p)));
+      var main = pmEl("div","pm-main");
+      var nm = pmEl("div","pm-name", p.displayName || "(بی‌نام)");
+      if((p.kind||"حقیقی")==="حقوقی") nm.appendChild(pmEl("span","pm-tag","حقوقی"));
+      main.appendChild(nm);
+      main.appendChild(pmEl("p","pm-sub", pmRoleSummary(p)));
+      row.appendChild(main);
+      var prim = pmPrimary(p);
+      row.appendChild(pmEl("span","pm-meta", prim ? toFa(prim.value||"") : "—"));
+      row.addEventListener("click", function(){ pmState.selId=p.id; pmState.editing=false; pmRefreshList(); pmRefreshDetail(); });
+      box.appendChild(row);
+    });
+  }
+  function pmRefreshDetail(){
+    var box = $("pm-detailbox"); if(!box) return;
+    box.innerHTML = "";
+    if(pmState.editing){
+      var card0 = pmEl("div","pm-detail");
+      renderPersonEditor(pmState.selId ? pmPersonById(pmState.selId) : null, card0,
+        function(){ pmState.editing=false; pmRefreshDetail(); });
+      box.appendChild(card0);
+      return;
+    }
+    if(!pmState.selId){
+      box.appendChild(pmEl("div","pm-empty","یک شخص را از فهرست انتخاب کنید، یا «افزودن شخص» را بزنید."));
+      return;
+    }
+    var p = pmPersonById(pmState.selId);
+    if(!p){ box.appendChild(pmEl("div","pm-empty","این شخص دیگر در فهرست نیست.")); return; }
+
+    var card = pmEl("div","pm-detail");
+    var dh = pmEl("div","pm-dhead");
+    dh.appendChild(pmEl("span","pm-ava", pmInitials(p)));
+    var dinfo = pmEl("div"); dinfo.style.flex="1";
+    var dn = pmEl("div","pm-dname", p.displayName || "(بی‌نام)");
+    dn.appendChild(pmEl("span","pm-tag", p.kind||"حقیقی"));
+    dinfo.appendChild(dn);
+    var codeTxt = ((p.kind==="حقوقی") ? ("شناسهٔ ملی " + toFa(p.orgNationalId||"—")) : ("کد ملی " + toFa(p.nationalCode||"—")))
+                 + " · شناسهٔ شخص " + toFa(p.id||"");
+    dinfo.appendChild(pmEl("div","pm-dcodes", codeTxt));
+    dh.appendChild(dinfo);
+    var edit = pmEl("button",null,"✎ ویرایش"); edit.type="button";
+    edit.addEventListener("click", function(){ pmState.editing=true; pmRefreshDetail(); });
+    dh.appendChild(edit);
+    card.appendChild(dh);
+
+    var cs = p.contacts || [];
+    card.appendChild(pmEl("div","pm-sec","راه‌های ارتباطی"));
+    if(cs.length){
+      var tab = pmEl("table","pm-ctab");
+      cs.forEach(function(c){
+        var tr = document.createElement("tr");
+        var kd = c.kind || "تماس"; if(c.isPrimary) kd += " (اصلی)";
+        tr.appendChild(pmEl("td","k", kd));
+        tr.appendChild(pmEl("td","v", toFa(c.value||"")));
+        tab.appendChild(tr);
+      });
+      card.appendChild(tab);
+    } else card.appendChild(pmEl("p","pm-note","—"));
+
+    var ls = p.orgLinks || [];
+    card.appendChild(pmEl("div","pm-sec","سازمان‌ها و نقش‌ها"));
+    if(ls.length){
+      ls.forEach(function(l){
+        var o = pmEl("div","pm-org");
+        var nm = pmEl("span",null, pmOrgName(l.orgId));
+        o.appendChild(nm);
+        var rtxt = l.post || (l.roles||[]).join("، ");
+        if(rtxt) o.appendChild(pmEl("span","role", rtxt));
+        card.appendChild(o);
+      });
+    } else card.appendChild(pmEl("p","pm-note","—"));
+
+    if((p.note||"").trim()){
+      card.appendChild(pmEl("div","pm-sec","توضیحات"));
+      card.appendChild(pmEl("div","pm-note", p.note));
+    }
+    box.appendChild(card);
   }
 
   function renderAll(){
@@ -5057,9 +5235,10 @@
     var sidebar = $("sidebar"); if(!sidebar) return;
     var titleEl = $("mod-title"), soonTitle = $("soon-title");
     function setView(v){
-      var b = document.body;
-      b.classList.remove("view-tasks","view-panel","view-soon");
-      b.classList.add("view-" + v);
+      var cl = document.body.classList, rm = [];
+      for(var i=0;i<cl.length;i++){ if(cl[i].indexOf("view-")===0) rm.push(cl[i]); }
+      rm.forEach(function(c){ cl.remove(c); });
+      cl.add("view-" + v);
     }
     function setActive(key){
       var items = sidebar.querySelectorAll(".navitem");
@@ -5076,6 +5255,7 @@
       if(titleEl) titleEl.textContent = label;
       closeToolPanels(null);
       if(act === "tasks"){ setView("tasks"); }
+      else if(act.indexOf("module:") === 0){ var mod = act.slice(7); setView(mod); if(mod === "persons") renderPersonsModule(); }
       else if(act.indexOf("panel:") === 0){ setView("panel"); openToolPanel(act.slice(6)); }
       else { setView("soon"); if(soonTitle) soonTitle.textContent = label; }
       document.body.classList.remove("nav-open");
@@ -5269,6 +5449,7 @@
       syncOptions();
       cur = {tasks: st.tasks || [], config: st.config || {}};
       fireAll();
+      if(document.body.classList.contains("view-persons") && !pmState.editing) renderPersonsModule();
     }
     function refresh(){ return apiGet("api/state?since=0").then(apply); }
     function poll(){

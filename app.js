@@ -3707,7 +3707,10 @@
   var KW_SALES  = ["هیچ‌کدام", "فاکتور", "قرارداد"];
   function kwWrite(op, data){
     return db.batch([{op:op, path:"keyword/" + (data && data.id ? data.id : ""), data:data || {}}])
-      .then(function(){ if(!$("kwpanel").hidden) renderKeywords(); }, onWriteError);
+      .then(function(){
+        if(!$("kwpanel").hidden) renderKeywords();
+        if(document.body.classList.contains("view-projects")) renderProjectsModule();
+      }, onWriteError);
   }
   function renderKeywords(){
     var box = $("kwlist"); if(!box) return;
@@ -4127,6 +4130,160 @@
       card.appendChild(pmEl("div","pm-note", p.note));
     }
     box.appendChild(card);
+  }
+
+  /* ----- گام ۶c: ماژولِ تمام‌صفحهٔ پروژه‌ها (نوع keyword) ----- */
+  var pjState = {q:"", status:"all", selId:null, adding:false};
+  function pjFocused(){
+    var r = $("mod-projects");
+    return !!(r && document.activeElement && r.contains(document.activeElement));
+  }
+  function pjStatusCls(s){
+    if(s === "مستمر") return "cont";
+    if(s === "بسته‌شده") return "closed";
+    return "run";
+  }
+  function pjById(id){ for(var i=0;i<KEYWORDS.length;i++){ if(KEYWORDS[i].id===id) return KEYWORDS[i]; } return null; }
+  function pjFiltered(){
+    var q = pjState.q.trim().toLowerCase();
+    return KEYWORDS.filter(function(k){
+      if(pjState.status !== "all" && (k.status||"در حال اجرا") !== pjState.status) return false;
+      if(!q) return true;
+      return (k.fa||"").toLowerCase().indexOf(q) >= 0;
+    }).sort(function(a,b){ return (a.fa||"").localeCompare(b.fa||"","fa"); });
+  }
+  function renderProjectsModule(){
+    var root = $("mod-projects"); if(!root) return;
+    root.hidden = false;
+    root.innerHTML = "";
+
+    var head = pmEl("div","pm-head");
+    var ttl = pmEl("div","pm-ttl");
+    ttl.appendChild(pmEl("span",null,"پروژه‌ها"));
+    ttl.appendChild(pmEl("span","pm-count", toFa(KEYWORDS.length)));
+    head.appendChild(ttl);
+    head.appendChild(pmEl("div","sp"));
+    var sw = pmEl("div","pm-search");
+    sw.appendChild(pmEl("span","mg","⌕"));
+    var si = document.createElement("input"); si.type="text"; si.placeholder="جست‌وجوی کلیدواژه…"; si.value = pjState.q;
+    si.addEventListener("input", function(){ pjState.q = si.value; pjRefreshList(); });
+    sw.appendChild(si); head.appendChild(sw);
+    var add = pmEl("button","pm-add","＋ افزودن پروژه"); add.type="button";
+    add.addEventListener("click", function(){ pjState.selId=null; pjState.adding=true; pjRefreshDetail(); });
+    head.appendChild(add);
+    root.appendChild(head);
+
+    var filt = pmEl("div","pm-filters");
+    [["all","همه"],["در حال اجرا","در حال اجرا"],["مستمر","مستمر"],["بسته‌شده","بسته‌شده"]].forEach(function(f){
+      var c = pmEl("button","pm-chip",f[1]); c.type="button";
+      c.setAttribute("aria-pressed", pjState.status===f[0] ? "true":"false");
+      c.addEventListener("click", function(){ pjState.status=f[0]; pjState.selId=null; pjState.adding=false; renderProjectsModule(); });
+      filt.appendChild(c);
+    });
+    root.appendChild(filt);
+
+    var grid = pmEl("div","pm-grid");
+    var listBox = pmEl("div","pm-list"); listBox.id="pj-listbox";
+    var detBox = pmEl("div"); detBox.id="pj-detailbox";
+    grid.appendChild(listBox); grid.appendChild(detBox);
+    root.appendChild(grid);
+
+    pjRefreshList();
+    pjRefreshDetail();
+  }
+  function pjRefreshList(){
+    var box = $("pj-listbox"); if(!box) return;
+    box.innerHTML = "";
+    var rows = pjFiltered();
+    if(!rows.length){ box.appendChild(pmEl("p","pm-empty","موردی یافت نشد.")); return; }
+    if(pjState.selId && !pjById(pjState.selId)) pjState.selId = null;
+    rows.forEach(function(k){
+      var row = pmEl("button","pm-row"); row.type="button";
+      row.setAttribute("aria-selected", pjState.selId===k.id ? "true":"false");
+      row.appendChild(pmEl("span","pm-ava","📁"));
+      var main = pmEl("div","pm-main");
+      main.appendChild(pmEl("div","pm-name", k.fa || "(بی‌نام)"));
+      main.appendChild(pmEl("p","pm-sub", toFa(k.taskCount||0) + " کار" + (k.salesTag && k.salesTag!=="هیچ‌کدام" ? " · " + k.salesTag : "")));
+      row.appendChild(main);
+      row.appendChild(pmEl("span","pm-stat " + pjStatusCls(k.status), k.status || "در حال اجرا"));
+      row.addEventListener("click", function(){ pjState.selId=k.id; pjState.adding=false; pjRefreshList(); pjRefreshDetail(); });
+      box.appendChild(row);
+    });
+  }
+  function pjRefreshDetail(){
+    var box = $("pj-detailbox"); if(!box) return;
+    box.innerHTML = "";
+    if(pjState.adding){ box.appendChild(pjAddCard()); return; }
+    if(!pjState.selId){ box.appendChild(pmEl("div","pm-empty","یک پروژه را انتخاب کنید، یا «افزودن پروژه» را بزنید.")); return; }
+    var k = pjById(pjState.selId);
+    if(!k){ box.appendChild(pmEl("div","pm-empty","این پروژه دیگر در فهرست نیست.")); return; }
+    box.appendChild(pjEditCard(k));
+  }
+  function pjAddCard(){
+    var card = pmEl("div","pm-detail");
+    card.appendChild(pmEl("div","pm-dname","افزودن پروژه"));
+    card.appendChild(pmEl("div","pm-sec","کلیدواژهٔ سه‌بخشی: صاحب‌موضوع - موضوع - شمارهٔ‌تکرار"));
+    var o = mkInput("صاحب‌موضوع","","w300"); o.style.marginBottom="6px";
+    var tp = mkInput("موضوع","","w300"); tp.style.marginBottom="6px";
+    var rn = mkInput("شمارهٔ‌تکرار («صفر» = مستمر)","","w300"); rn.style.marginBottom="6px";
+    card.appendChild(o); card.appendChild(tp); card.appendChild(rn);
+    var bar = pmEl("div",null); bar.style.marginTop="8px";
+    var save = pmEl("button","pm-add","افزودن"); save.type="button";
+    save.addEventListener("click", function(){
+      var d = {ownerSubject:o.value.trim(), topic:tp.value.trim(), repeatNo:rn.value.trim(), status:"در حال اجرا"};
+      if(!(d.ownerSubject || d.topic || d.repeatNo)){ note("دست‌کم یک بخش لازم است.", true); return; }
+      kwWrite("add", d).then(function(){ pjState.adding=false; });
+    });
+    bar.appendChild(save);
+    var cancel = pmEl("button",null,"انصراف"); cancel.type="button"; cancel.style.marginInlineStart="8px";
+    cancel.addEventListener("click", function(){ pjState.adding=false; pjRefreshDetail(); });
+    bar.appendChild(cancel);
+    card.appendChild(bar);
+    return card;
+  }
+  function pjEditCard(k){
+    var card = pmEl("div","pm-detail");
+    var dh = pmEl("div","pm-dhead");
+    dh.appendChild(pmEl("span","pm-ava","📁"));
+    var dinfo = pmEl("div"); dinfo.style.flex="1";
+    dinfo.appendChild(pmEl("div","pm-dname", k.fa || "(بی‌نام)"));
+    dinfo.appendChild(pmEl("div","pm-dcodes", "کد " + toFa(k.id||"") + " · " + toFa(k.taskCount||0) + " کارِ متصل"));
+    dh.appendChild(dinfo);
+    card.appendChild(dh);
+
+    card.appendChild(pmEl("div","pm-sec","کلیدواژه"));
+    var fa = mkInput("کلیدواژه", k.fa, "w300");
+    fa.addEventListener("change", function(){
+      var v = fa.value.trim();
+      if(v && v !== k.fa) kwWrite("update", {id:k.id, fa:v});
+      else fa.value = k.fa || "";
+    });
+    card.appendChild(fa);
+
+    card.appendChild(pmEl("div","pm-sec","وضعیت"));
+    var stsel = mkSelect(KW_STATUS, KW_STATUS.indexOf(k.status)>=0 ? k.status : "در حال اجرا", "وضعیت");
+    stsel.addEventListener("change", function(){ kwWrite("update", {id:k.id, status:stsel.value}); });
+    card.appendChild(stsel);
+
+    card.appendChild(pmEl("div","pm-sec","برچسب فروش"));
+    var slsel = mkSelect(KW_SALES, KW_SALES.indexOf(k.salesTag)>=0 ? k.salesTag : "هیچ‌کدام", "برچسب فروش");
+    slsel.addEventListener("change", function(){ kwWrite("update", {id:k.id, salesTag:slsel.value}); });
+    card.appendChild(slsel);
+
+    var il = pmEl("label","pm-sec"); il.style.display="flex"; il.style.alignItems="center"; il.style.gap="6px"; il.style.cursor="pointer";
+    var ic = document.createElement("input"); ic.type="checkbox"; ic.checked = (k.internal === 1); ic.style.width="auto";
+    ic.addEventListener("change", function(){ kwWrite("update", {id:k.id, internal: ic.checked ? 1 : 0}); });
+    il.appendChild(ic); il.appendChild(document.createTextNode("پروژهٔ داخلی"));
+    card.appendChild(il);
+
+    var del = pmEl("button",null,"✕ حذف از فهرست"); del.type="button"; del.style.marginTop="14px";
+    del.addEventListener("click", function(){
+      if(confirm("حذفِ پروژهٔ «" + (k.fa||"") + "»؟ (کارهای متصل متنشان را نگه می‌دارند)")){
+        pjState.selId=null; kwWrite("delete", {id:k.id});
+      }
+    });
+    card.appendChild(del);
+    return card;
   }
 
   function renderAll(){
@@ -5255,7 +5412,7 @@
       if(titleEl) titleEl.textContent = label;
       closeToolPanels(null);
       if(act === "tasks"){ setView("tasks"); }
-      else if(act.indexOf("module:") === 0){ var mod = act.slice(7); setView(mod); if(mod === "persons") renderPersonsModule(); }
+      else if(act.indexOf("module:") === 0){ var mod = act.slice(7); setView(mod); if(mod === "persons") renderPersonsModule(); else if(mod === "projects") renderProjectsModule(); }
       else if(act.indexOf("panel:") === 0){ setView("panel"); openToolPanel(act.slice(6)); }
       else { setView("soon"); if(soonTitle) soonTitle.textContent = label; }
       document.body.classList.remove("nav-open");
@@ -5450,6 +5607,7 @@
       cur = {tasks: st.tasks || [], config: st.config || {}};
       fireAll();
       if(document.body.classList.contains("view-persons") && !pmState.editing) renderPersonsModule();
+      if(document.body.classList.contains("view-projects") && !pjFocused()) renderProjectsModule();
     }
     function refresh(){ return apiGet("api/state?since=0").then(apply); }
     function poll(){

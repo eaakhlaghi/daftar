@@ -413,10 +413,15 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 /* روترِ نما: فقط با کلاسِ body — به منطقِ نقش (پنهان‌سازیِ addzone برای اعضا) دست نمی‌زند */
 #mod-soon{display:none}
 body.view-soon #mod-soon{display:block}
-body.view-soon .layout,body.view-panel .layout,body.view-persons .layout{display:none!important}
-body.view-soon #addzone,body.view-persons #addzone{display:none!important}
+body.view-soon .layout,body.view-panel .layout,body.view-persons .layout,body.view-projects .layout{display:none!important}
+body.view-soon #addzone,body.view-persons #addzone,body.view-projects #addzone{display:none!important}
 .appmod{display:none}
 body.view-persons #mod-persons{display:block}
+body.view-projects #mod-projects{display:block}
+.pm-stat{font-size:11px;border-radius:999px;padding:2px 9px;border:1px solid var(--line);color:var(--muted)}
+.pm-stat.run{color:var(--ok);border-color:var(--ok)}
+.pm-stat.cont{color:var(--accent);border-color:var(--accent)}
+.pm-stat.closed{color:var(--muted)}
 .soonmod{padding:52px 20px;text-align:center;border:1px dashed var(--line);border-radius:var(--radius);
   background:var(--surface);margin-top:8px}
 .soonmod .big{font-size:21px;font-weight:700;margin-bottom:8px}

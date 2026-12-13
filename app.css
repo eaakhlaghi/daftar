@@ -424,6 +424,12 @@ body.view-soon #addzone,body.view-persons #addzone,body.view-projects #addzone,b
 body.view-persons #mod-persons{display:block}
 body.view-projects #mod-projects{display:block}
 body.view-user #mod-user{display:block}
+/* گام ۶d: عنوانِ «وظایف» فقط در نمای کار؛ در بقیهٔ نماها mod-title نشان داده می‌شود */
+body:not(.view-tasks) .task-headline{display:none}
+body.view-tasks #mod-title{display:none}
+/* کنترل‌های شخصی داخلِ کارتِ تنظیمات */
+.pm-detail .zoomctl{margin-top:2px}
+.pm-detail #x-setpass{display:inline-block;margin-top:2px;text-decoration:none}
 /* چیپِ هویتِ کاربر (بالای صفحه) + خروج */
 .userchip{order:5;margin-inline-start:auto;align-self:center;display:flex;align-items:center;gap:8px;
   background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:3px 12px 3px 4px;cursor:pointer}

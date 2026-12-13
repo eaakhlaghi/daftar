@@ -4310,6 +4310,9 @@
   function renderUserModule(){
     var root = $("mod-user"); if(!root) return;
     root.hidden = false;
+    // کنترل‌های زندهٔ تم/بزرگ‌نمایی/رمز را پیش از پاک‌کردنِ کارت به میزبانِ امن برگردان تا هندلرهاشان نمیرند
+    var host = $("user-ctl-host");
+    if(host){ ["themectl-grp","zoomctl-grp","x-setpass"].forEach(function(id){ var e=$(id); if(e) host.appendChild(e); }); }
     root.innerHTML = "";
     var head = pmEl("div","pm-head");
     var ttl = pmEl("div","pm-ttl"); ttl.appendChild(pmEl("span",null,"تنظیماتِ کاربری"));
@@ -4323,6 +4326,14 @@
     dinfo.appendChild(pmEl("div","pm-dcodes", "نقش: " + roleFa(ME)));
     dh.appendChild(dinfo);
     card.appendChild(dh);
+
+    // ترجیحاتِ شخصی: تم، بزرگ‌نمایی، رمز (نودهای زنده از میزبان)
+    var th = $("themectl-grp");
+    if(th){ card.appendChild(pmEl("div","pm-sec","تمِ ظاهری")); card.appendChild(th); }
+    var zm = $("zoomctl-grp");
+    if(zm){ card.appendChild(pmEl("div","pm-sec","بزرگ‌نماییِ صفحه")); card.appendChild(zm); }
+    var sp = $("x-setpass");
+    if(sp && !sp.hidden){ card.appendChild(pmEl("div","pm-sec","رمزِ عبور")); card.appendChild(sp); }
 
     card.appendChild(pmEl("div","pm-sec","دربارهٔ این نشست"));
     card.appendChild(pmEl("p","pm-note",

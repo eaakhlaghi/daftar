@@ -4078,7 +4078,8 @@
       main.appendChild(pmEl("p","pm-sub", pmRoleSummary(p)));
       row.appendChild(main);
       var prim = pmPrimary(p);
-      row.appendChild(pmEl("span","pm-meta", prim ? toFa(prim.value||"") : "—"));
+      var meta = pmEl("span","pm-meta", prim ? fmtContactVal(prim.value||"") : "—"); meta.dir = "ltr";
+      row.appendChild(meta);
       row.addEventListener("click", function(){ pmState.selId=p.id; pmState.editing=false; pmRefreshList(); pmRefreshDetail(); });
       box.appendChild(row);
     });

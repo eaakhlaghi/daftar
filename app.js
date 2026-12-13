@@ -3839,7 +3839,7 @@
         var code = document.createElement("span"); code.className = "mini"; code.textContent = toFa(p.id || "");
         row.appendChild(code);
         var prim = (p.contacts || []).filter(function(c){ return c.isPrimary; })[0] || (p.contacts || [])[0];
-        if(prim){ var ct = document.createElement("span"); ct.className = "mini"; ct.textContent = (prim.kind||"") + ": " + (prim.value||""); row.appendChild(ct); }
+        if(prim){ var ct = document.createElement("span"); ct.className = "mini"; ct.textContent = (prim.kind||"") + ": " + fmtContactVal(prim.value||""); row.appendChild(ct); }
         if((p.orgLinks||[]).length){ var og = document.createElement("span"); og.className="mini"; og.textContent = toFa((p.orgLinks||[]).length) + " سازمان"; row.appendChild(og); }
         var ed = document.createElement("button"); ed.type="button"; ed.className="mini"; ed.textContent="ویرایش";
         ed.addEventListener("click", function(){ renderPersonEditor(p); });
@@ -3996,6 +3996,12 @@
     var cs = p.contacts || [];
     return cs.filter(function(c){ return c.isPrimary; })[0] || cs[0] || null;
   }
+  function fmtContactVal(v){
+    v = String(v || "");
+    // مقدارِ تلفن‌مانند (فقط رقم/فاصله/علائمِ تماس): فاصله‌های داخلی حذف تا برعکس نشود
+    if(/^[\d\s۰-۹٠-٩()+\-]+$/.test(v)) v = v.replace(/\s+/g, "");
+    return toFa(v);
+  }
   function pmRoleSummary(p){
     var ls = p.orgLinks || [];
     if(!ls.length) return "— بدون سازمان";
@@ -4118,7 +4124,8 @@
         var tr = document.createElement("tr");
         var kd = c.kind || "تماس"; if(c.isPrimary) kd += " (اصلی)";
         tr.appendChild(pmEl("td","k", kd));
-        tr.appendChild(pmEl("td","v", toFa(c.value||"")));
+        var vtd = pmEl("td","v", fmtContactVal(c.value||"")); vtd.dir = "ltr";
+        tr.appendChild(vtd);
         tab.appendChild(tr);
       });
       card.appendChild(tab);

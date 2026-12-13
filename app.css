@@ -486,9 +486,10 @@ body.view-user #mod-user{display:block}
 .pm-dcodes{font-size:12px;color:var(--muted);margin:2px 0 0}
 .pm-sec{font-size:12px;color:var(--muted);margin:14px 0 6px}
 .pm-ctab{width:100%;font-size:13px;border-collapse:collapse}
-.pm-ctab td{padding:3px 0}
-.pm-ctab td.k{color:var(--muted)}
-.pm-ctab td.v{text-align:end;color:var(--accent)}
+.pm-ctab td{padding:6px 0;border-bottom:1px solid var(--line)}
+.pm-ctab tr:last-child td{border-bottom:0}
+.pm-ctab td.k{color:var(--muted);white-space:nowrap}
+.pm-ctab td.v{text-align:end;color:var(--accent);direction:ltr;unicode-bidi:plaintext}
 .pm-org{display:flex;align-items:center;justify-content:space-between;background:var(--surface-2);
   border-radius:var(--radius);padding:7px 10px;margin-bottom:6px}
 .pm-org .role{font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 10px}

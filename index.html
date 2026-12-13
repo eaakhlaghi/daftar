@@ -74,12 +74,17 @@
     <button type="button" class="navitem" data-key="cfg-access" data-label="سلسله‌مراتب و دسترسی" data-act="panel:accesspanel"><span class="ic">🔐</span>سلسله‌مراتب و دسترسی</button>
     <button type="button" class="navitem" data-key="cfg-dash" data-label="تنظیمات داشبورد" data-act="panel:dashpanel"><span class="ic">⚙️</span>تنظیمات داشبورد</button>
   </details>
+
+  <a href="logout" class="navlogout" id="side-logout"><span class="ic">⎋</span>خروج از حساب</a>
 </aside>
 
 <div class="wrap">
 
 <header class="top">
-  <a href="logout" id="top-logout" class="toplogout" title="خروج از حساب">خروج ⎋</a>
+  <button type="button" id="userchip" class="userchip" title="تنظیماتِ کاربری">
+    <span class="uava" id="user-ava">؟</span>
+    <span class="uwho"><span class="uname" id="user-name">—</span><span class="urole" id="user-role"></span></span>
+  </button>
   <button type="button" id="navtoggle" class="navtoggle" aria-label="منو">☰</button>
   <div>
     <h1>دفتر کارهای احسان</h1>
@@ -234,6 +239,8 @@
 <section id="mod-persons" class="appmod" aria-label="اشخاص" hidden></section>
 
 <section id="mod-projects" class="appmod" aria-label="پروژه‌ها" hidden></section>
+
+<section id="mod-user" class="appmod" aria-label="تنظیمات کاربری" hidden></section>
 
 <div class="addbar help" id="helppanel" hidden>
   <div class="panel card">

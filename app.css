@@ -391,7 +391,12 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 .appshell{display:flex;align-items:flex-start;min-height:100vh}
 .appshell>.wrap{width:auto;flex:1 1 auto;max-width:none;margin:0;padding:18px 22px 64px;min-width:0}
 .sidebar{flex:0 0 234px;position:sticky;top:0;align-self:stretch;height:100vh;overflow-y:auto;
+  display:flex;flex-direction:column;
   background:var(--surface);border-inline-end:1px solid var(--line);padding:12px 9px 24px;z-index:30;scrollbar-width:thin}
+.navlogout{margin-top:auto;display:flex;align-items:center;gap:9px;text-decoration:none;
+  color:var(--crit);font-size:13.5px;padding:10px;border-top:1px solid var(--line);border-radius:0}
+.navlogout .ic{flex:0 0 20px;text-align:center;font-size:14px}
+.navlogout:hover{background:var(--accent-soft)}
 .sidebar .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;padding:6px 8px 14px;color:var(--accent)}
 .sidebar .brand .logo{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;
   display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700}
@@ -413,11 +418,21 @@ footer.foot{margin-top:28px;color:var(--muted);font-size:12.5px;border-top:1px s
 /* روترِ نما: فقط با کلاسِ body — به منطقِ نقش (پنهان‌سازیِ addzone برای اعضا) دست نمی‌زند */
 #mod-soon{display:none}
 body.view-soon #mod-soon{display:block}
-body.view-soon .layout,body.view-panel .layout,body.view-persons .layout,body.view-projects .layout{display:none!important}
-body.view-soon #addzone,body.view-persons #addzone,body.view-projects #addzone{display:none!important}
+body.view-soon .layout,body.view-panel .layout,body.view-persons .layout,body.view-projects .layout,body.view-user .layout{display:none!important}
+body.view-soon #addzone,body.view-persons #addzone,body.view-projects #addzone,body.view-user #addzone{display:none!important}
 .appmod{display:none}
 body.view-persons #mod-persons{display:block}
 body.view-projects #mod-projects{display:block}
+body.view-user #mod-user{display:block}
+/* چیپِ هویتِ کاربر (بالای صفحه) + خروج */
+.userchip{order:5;margin-inline-start:auto;align-self:center;display:flex;align-items:center;gap:8px;
+  background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:3px 12px 3px 4px;cursor:pointer}
+.userchip:hover{border-color:var(--accent)}
+.userchip .uava{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:0 0 auto}
+.userchip .uwho{display:flex;flex-direction:column;line-height:1.25;text-align:start}
+.userchip .uname{font-size:13px;font-weight:600;color:var(--ink)}
+.userchip .urole{font-size:10.5px;color:var(--muted)}
 .pm-stat{font-size:11px;border-radius:999px;padding:2px 9px;border:1px solid var(--line);color:var(--muted)}
 .pm-stat.run{color:var(--ok);border-color:var(--ok)}
 .pm-stat.cont{color:var(--accent);border-color:var(--accent)}

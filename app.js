@@ -370,6 +370,18 @@
     if(h1 && !isOwner()) h1.textContent = ME.name ? ("کارهای " + ME.name) : "کارهای من";
     if(sb && !isOwner()) sb.textContent =
       "کارهایی که به شما سپرده شده. درصد پیشرفت و وضعیت را همین‌جا به‌روز کنید؛ همان لحظه دیده می‌شود.";
+    /* چیپِ هویتِ کاربر در هدر */
+    var uName=$("user-name"), uRole=$("user-role"), uAva=$("user-ava");
+    if(uName) uName.textContent = ME.name || "—";
+    if(uRole) uRole.textContent = roleFa(ME);
+    if(uAva) uAva.textContent = ME.name ? pmInitials({displayName: ME.name}) : "؟";
+    /* اگر کاربر در صفحهٔ تنظیماتِ کاربری است، تازه‌اش کن */
+    if(document.body.classList.contains("view-user")) renderUserModule();
+  }
+  function roleFa(me){
+    if(me && me.role === "owner") return "مالک";
+    var r = (me && me.acl && me.acl.role) || (me && me.role) || "member";
+    return {manager:"مدیر", member:"عضو", viewer:"بیننده"}[r] || r;
   }
   var tasks = [], lastSig = "", cats = DEFAULT_CATS, people = [], units = [], umembers = [];
   var OPTIONS = {};
@@ -4286,6 +4298,36 @@
     return card;
   }
 
+  /* ----- گام ۶c: صفحهٔ تنظیماتِ کاربری ----- */
+  function renderUserModule(){
+    var root = $("mod-user"); if(!root) return;
+    root.hidden = false;
+    root.innerHTML = "";
+    var head = pmEl("div","pm-head");
+    var ttl = pmEl("div","pm-ttl"); ttl.appendChild(pmEl("span",null,"تنظیماتِ کاربری"));
+    head.appendChild(ttl); root.appendChild(head);
+
+    var card = pmEl("div","pm-detail"); card.style.maxWidth="520px";
+    var dh = pmEl("div","pm-dhead");
+    dh.appendChild(pmEl("span","pm-ava", ME.name ? pmInitials({displayName:ME.name}) : "؟"));
+    var dinfo = pmEl("div"); dinfo.style.flex="1";
+    dinfo.appendChild(pmEl("div","pm-dname", ME.name || "—"));
+    dinfo.appendChild(pmEl("div","pm-dcodes", "نقش: " + roleFa(ME)));
+    dh.appendChild(dinfo);
+    card.appendChild(dh);
+
+    card.appendChild(pmEl("div","pm-sec","دربارهٔ این نشست"));
+    card.appendChild(pmEl("p","pm-note",
+      "با این آی‌دی وارد شده‌اید. هویتِ هر پنجره جداست؛ برای ورود با کاربرِ دیگر، از همین پنجره خارج شوید و لینکِ شخصیِ آن کاربر را باز کنید."));
+
+    var bar = pmEl("div",null); bar.style.marginTop="16px";
+    var lo = document.createElement("a"); lo.href = "logout"; lo.textContent = "خروج از حساب";
+    lo.setAttribute("style","display:inline-block;text-decoration:none;background:transparent;border:1px solid var(--crit);color:var(--crit);border-radius:8px;padding:8px 16px;font-weight:500");
+    bar.appendChild(lo);
+    card.appendChild(bar);
+    root.appendChild(card);
+  }
+
   function renderAll(){
     renderPickers();
     renderCounts();
@@ -5425,6 +5467,18 @@
     });
     var burger = $("navtoggle");
     if(burger) burger.addEventListener("click", function(){ document.body.classList.toggle("nav-open"); });
+    /* چیپِ هویتِ کاربر → صفحهٔ تنظیماتِ کاربری */
+    var uchip = $("userchip");
+    if(uchip) uchip.addEventListener("click", function(){
+      setActive("");
+      if(titleEl) titleEl.textContent = "تنظیماتِ کاربری";
+      closeToolPanels(null);
+      setView("user");
+      renderUserModule();
+      document.body.classList.remove("nav-open");
+      try { location.hash = "#m/user"; } catch(e){}
+      try { window.scrollTo(0,0); } catch(e){}
+    });
     /* بستنِ منوی موبایل با کلیک بیرون */
     document.addEventListener("click", function(ev){
       if(!document.body.classList.contains("nav-open")) return;
@@ -5434,9 +5488,12 @@
     /* ماژولِ اولیه: از hash یا پیش‌فرضِ «وظایف» */
     var startKey = "tasks";
     try { var h = (location.hash||"").match(/^#m\/(.+)$/); if(h) startKey = h[1]; } catch(e){}
-    var startEl = sidebar.querySelector('.navitem[data-key="' + startKey + '"]')
-               || sidebar.querySelector('.navitem[data-key="tasks"]');
-    goModule(startEl);
+    if(startKey === "user" && uchip){ uchip.click(); }
+    else {
+      var startEl = sidebar.querySelector('.navitem[data-key="' + startKey + '"]')
+                 || sidebar.querySelector('.navitem[data-key="tasks"]');
+      goModule(startEl);
+    }
   })();
   /* تاریخ که عوض شود، «امروز» هم باید عوض شود */
   setInterval(function(){ try { renderToday(); } catch(e){} }, 60000);

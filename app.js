@@ -1575,6 +1575,7 @@
     if(t.status === "done") cls.push("done");
     else if(t.priority === "بالا") cls.push("p-high");
     else if(t.priority === "متوسط") cls.push("p-mid");
+    if(!cardExp[t.id]) cls.push("collapsed");
     li.className = cls.join(" ");
     rankDrag(li, t, false);
 
@@ -1599,6 +1600,27 @@
     title.className = "t " + (PRIO_CLASS[t.priority] || "prio-mid");
     title.appendChild(cellTitle(t));
     trow.appendChild(title);
+    /* دکمهٔ باز/بستنِ جزئیاتِ ردیف (پیش‌فرض بسته؛ همهٔ ردیف‌ها هم‌اندازه) */
+    var tog = document.createElement("button");
+    tog.type = "button"; tog.className = "cardtog";
+    tog.setAttribute("aria-label", "باز/بستنِ جزئیات");
+    (function(host, btn){
+      function sync(){
+        var col = host.classList.contains("collapsed");
+        btn.textContent = col ? "⋯" : "▴";
+        btn.title = col ? "باز کردنِ جزئیات" : "بستنِ جزئیات";
+        btn.setAttribute("aria-expanded", col ? "false" : "true");
+      }
+      btn.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var col = host.classList.toggle("collapsed");
+        cardExp[t.id] = !col;
+        sync();
+      });
+      btn.addEventListener("mousedown", function(ev){ ev.stopPropagation(); });
+      sync();
+    })(li, tog);
+    trow.appendChild(tog);
     body.appendChild(trow);
 
     var meta = document.createElement("div");

@@ -390,9 +390,11 @@
   var filter = {status:"open", area:"all", sub:"all", prio:"all", person:"all",
                 prog:"all", project:"all", q:"", tab:"all"};
   var editingId = null, draft = null;
+  var cardExp = {};   // کارت‌های تخته که کاربر «کامل باز» کرده (پیش‌فرض: بسته)
   var loadTimer = null, tasksLoaded = false;
   var addDue = null;
-  var boardGroup = "sub";   // sub | stage — چیدمان ستون‌های تخته
+  var boardGroup = "stage";   // sub | stage — چیدمان ستون‌های تخته (پیش‌فرض: مرحله)
+  try { var bg0 = localStorage.getItem("boardGroup"); if(bg0 === "sub" || bg0 === "stage") boardGroup = bg0; } catch(e){}
   var VIEW = "board";
   try {
     var v0 = localStorage.getItem("view");
@@ -791,13 +793,12 @@
 
   /* ============ اولویت روزانه ============ */
 
-  /* شمارهٔ اولویت فقط برای امروز معنا دارد؛ شمارهٔ دیروز کهنه است */
+  /* ترتیبِ اولویت ماندگار است: روزِ بعد همان ترتیب حفظ می‌شود (بدونِ کهنه‌شدن) */
   function rankOf(t){
-    if(!t.rank) return 0;
-    return t.rankDate === todayISO() ? t.rank : 0;
+    return t.rank ? t.rank : 0;
   }
   function rankStale(t){
-    return !!t.rank && t.rankDate !== todayISO();
+    return false;
   }
   function rankedToday(){
     return tasks.filter(function(t){ return rankOf(t) > 0 && t.status !== "done"; })
@@ -816,7 +817,7 @@
       return {op:"update", path:"tasks/" + t.id, data:{rank: 0, rankDate: ""}};
     });
     db.batch(ops).then(function(){
-      note("شماره‌های اولویت روزانه پاک شد.");
+      note("شماره‌های ترتیبِ اولویت پاک شد.");
     }, onWriteError);
   }
 
@@ -1099,9 +1100,7 @@
     inp.className = "rankin";
     inp.value = rankOf(t) ? String(rankOf(t)) : "";
     inp.placeholder = "—";
-    inp.title = rankStale(t)
-      ? "شمارهٔ امروز نیست و بی‌اثر است؛ عددی بنویسید تا برای امروز ثبت شود"
-      : "اولویت روزانه — عدد بنویسید یا با کشیدن جابه‌جا کنید";
+    inp.title = "ترتیبِ اولویت — عدد بنویسید یا با کشیدن جابه‌جا کنید (ماندگار؛ روزِ بعد هم حفظ می‌شود)";
     inp.disabled = !writable || t.status === "done";
     inp.addEventListener("change", function(){ setRank(t, inp.value, inp); });
     inp.addEventListener("mousedown", function(ev){ ev.stopPropagation(); });
@@ -2361,6 +2360,7 @@
     if(t.status === "done") cls.push("done");
     else if(t.priority === "بالا") cls.push("p-high");
     else if(t.priority === "متوسط") cls.push("p-mid");
+    if(!cardExp[t.id]) cls.push("collapsed");
     c.className = cls.join(" ");
     c.setAttribute("data-id", t.id);
     if(writable){
@@ -2399,6 +2399,27 @@
     title.className = "t " + (PRIO_CLASS[t.priority] || "prio-mid");
     title.appendChild(cellTitle(t));
     trow.appendChild(title);
+    /* دکمهٔ باز/بستنِ جزئیاتِ کارت (پیش‌فرض بسته؛ یک کلیک کامل باز می‌کند) */
+    var tog = document.createElement("button");
+    tog.type = "button"; tog.className = "cardtog";
+    tog.setAttribute("aria-label", "باز/بستنِ جزئیات");
+    (function(card, btn){
+      function sync(){
+        var col = card.classList.contains("collapsed");
+        btn.textContent = col ? "⋯" : "▴";
+        btn.title = col ? "باز کردنِ جزئیات" : "بستنِ جزئیات";
+        btn.setAttribute("aria-expanded", col ? "false" : "true");
+      }
+      btn.addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var col = card.classList.toggle("collapsed");
+        cardExp[t.id] = !col;
+        sync();
+      });
+      btn.addEventListener("mousedown", function(ev){ ev.stopPropagation(); });
+      sync();
+    })(c, tog);
+    trow.appendChild(tog);
     body.appendChild(trow);
 
     var meta = document.createElement("div");
@@ -2515,13 +2536,7 @@
       var c = document.createElement("section");
       c.className = "col";
       tint(c, col.key);
-      (function(sec, key){
-        var w = colwGet("b:" + key, 300);
-        sec.style.flexBasis = w + "px";
-        sec.appendChild(makeGrip("colgrip", "b:" + key, 300, 150, 1200, function(nw){
-          sec.style.flexBasis = nw + "px";
-        }));
-      })(c, col.key);
+      /* همهٔ ستون‌های تخته هم‌اندازه‌اند (پهنای یکسان از CSS) */
       var h = document.createElement("div");
       h.className = "col-h";
       h.appendChild(document.createTextNode(col.label));
@@ -5344,6 +5359,7 @@
   });
   function setBoardGroup(g){
     boardGroup = g;
+    try { localStorage.setItem("boardGroup", g); } catch(e){}
     var a = $("bg-sub"), b = $("bg-stage");
     if(a) a.setAttribute("aria-pressed", g === "sub" ? "true" : "false");
     if(b) b.setAttribute("aria-pressed", g === "stage" ? "true" : "false");
@@ -5351,6 +5367,9 @@
   }
   if($("bg-sub")) $("bg-sub").addEventListener("click", function(){ setBoardGroup("sub"); });
   if($("bg-stage")) $("bg-stage").addEventListener("click", function(){ setBoardGroup("stage"); });
+  /* همگام‌سازیِ اولیهٔ دکمه‌های چیدمانِ تخته با پیش‌فرض/انتخابِ ذخیره‌شده */
+  if($("bg-sub")) $("bg-sub").setAttribute("aria-pressed", boardGroup === "sub" ? "true" : "false");
+  if($("bg-stage")) $("bg-stage").setAttribute("aria-pressed", boardGroup === "stage" ? "true" : "false");
   if($("opt-done")) $("opt-done").addEventListener("change", function(){
     filter.status = this.checked ? "all" : "open";
     renderTabs(); renderList();

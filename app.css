@@ -110,6 +110,11 @@ table.rows th{position:relative}
 .cardx.dragging{opacity:.45}
 .cardx .acts{flex-direction:row;gap:0}
 .cardx:active{cursor:grabbing}
+/* دکمهٔ باز/بستنِ جزئیاتِ کارتِ تخته + حالتِ بسته */
+.cardtog{margin-inline-start:auto;flex:0 0 auto;border:0;background:transparent;color:var(--muted);
+  cursor:pointer;font-size:15px;line-height:1;padding:2px 7px;border-radius:6px}
+.cardtog:hover{background:var(--accent-soft);color:var(--accent)}
+.cardx.collapsed .meta,.cardx.collapsed .flowbtns,.cardx.collapsed .desc{display:none}
 @media (max-width:560px){ .col{flex-basis:86vw;max-height:none} }
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .barrow{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
@@ -450,12 +455,25 @@ body.view-tasks #mod-title{display:none}
 .soonmod .soonbadge{display:inline-block;margin-top:16px;border:1px dashed var(--line);border-radius:999px;
   padding:6px 16px;color:var(--muted);font-size:13px}
 @media (max-width:900px){
+  /* سایدبارِ لغزیده به بیرون نباید اسکرولِ افقیِ صفحه بسازد */
+  html,body{overflow-x:hidden}
   /* RTL: سایدبار سمتِ راست؛ inset-inline-start=راست. بسته = لغزیده به بیرونِ راست. */
   .sidebar{position:fixed;inset-inline-start:0;top:0;width:min(82vw,290px);height:100vh;
     transform:translateX(110%);transition:transform .2s ease;box-shadow:-8px 0 24px rgba(0,0,0,.22)}
   body.nav-open .sidebar{transform:none}
-  .navtoggle{display:inline-block}
+  /* پرده پشتِ منوی موبایل: کلیک روی آن، منو را می‌بندد (هندلرِ کلیکِ بیرون) */
+  body.nav-open::before{content:"";position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:25}
+  .navtoggle{display:inline-block;order:-1;flex:0 0 auto;align-self:center}
   .appshell>.wrap{padding:14px 12px 56px}
+  /* هدرِ موبایل: جمع‌وجور — پاراگرافِ توضیح پنهان، عنوان کوچک‌تر */
+  header.top{align-items:center;gap:8px}
+  .top h1{font-size:18px}
+  .task-headline .sub{display:none}
+  .userchip{order:5}
+  /* نوارهای فیلتر در موبایل بدونِ اسکرولِ افقی بپیچند */
+  .filters{gap:6px}
+  /* ستونِ اصلی به پهنای صفحه محدود شود تا تخته داخلِ خودش اسکرول کند (نه کلِ صفحه) */
+  .maincol,#list{width:100%;max-width:100%;min-width:0}
 }
 
 /* ===== گام ۶c: ماژولِ اشخاص ===== */

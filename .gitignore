@@ -6,3 +6,4 @@ daftar.db
 daftar.db.bak
 *.db-wal
 *.db-shm
+~$*

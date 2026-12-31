@@ -7,3 +7,6 @@ daftar.db.bak
 *.db-wal
 *.db-shm
 ~$*
+
+# فایلِ نام‌کاربری/رمزِ سامانه‌ها — هرگز به ریپو نرود
+Comp-Docs/**/*Secret_Code*

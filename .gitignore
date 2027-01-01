@@ -10,3 +10,11 @@ daftar.db.bak
 
 # فایلِ نام‌کاربری/رمزِ سامانه‌ها — هرگز به ریپو نرود
 Comp-Docs/**/*Secret_Code*
+
+# دادهٔ شخصی و بانکی — از تاریخچه پاک شد (۱۴۰۵/۱۰/۱۰)، دوباره وارد نشود
+Comp-Docs/Bank/
+Comp-Docs/Call & PhoneBook/
+Comp-Docs/Checked/db/PhoneBook/
+Comp-Docs/Checked/db/*Banks*
+Comp-Docs/Checked/db/NEW/*Banks*
+Comp-Docs/Checked/db/DB-Phonbook&CallList.xlsx

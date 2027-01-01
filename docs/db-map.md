@@ -17,10 +17,10 @@
 >
 > | به‌جای این سند | به این مراجعه کنید |
 > |---|---|
-> | کدهای موضوعی | `Comp-Docs/Checked/Guides/050610-05090001-SubjectCodes-EAA0.xlsx` |
-> | ستون‌های واقعیِ هر دفتر | یازده فایلِ `Comp-Docs/Checked/Guides/050806-0509000*-*Registry-EAA0.xlsx` |
+> | کدهای موضوعی | سندِ **۰۵۰۹۰۰۰۱** در `Comp-Docs/Checked/Guides/` |
+> | ستون‌های واقعیِ هر دفتر | یازده دفترِ **۰۵۰۹۰۰۰۳ تا ۰۵۰۹۰۰۱۳** در `Comp-Docs/Checked/Guides/` |
 > | فیلدهای واقعیِ `reval-eaa` و کارهای مانده | `docs/reval-field-audit.md` و `docs/reval-eaa-backlog.md` |
-> | قاعدهٔ بایگانی | `Comp-Docs/Checked/Guides/050613-05160001-EAA-Bylaw-EAA0.md` |
+> | قاعدهٔ بایگانی | سندِ **۰۵۱۶۰۰۰۱** در `Comp-Docs/Checked/Guides/` |
 >
 > **ملاکِ همهٔ تصمیم‌ها فایل‌های `Comp-Docs/Checked/Guides` است، نه این سند و نه کدِ `reval`.** این فایل فقط برای ردیابیِ تاریخچه نگه داشته شده — اینکه بفهمیم یک فیلدِ غلط از کجا آمده.
 >
